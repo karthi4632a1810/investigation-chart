@@ -6360,6 +6360,47 @@ html, body {
   color: var(--primary);
 }
 
+.btn-preset-mini.is-active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #ffffff;
+}
+
+.wa-filter-mode-row {
+  margin-bottom: 12px;
+}
+
+.wa-chip-count.is-active-badge {
+  background: var(--primary);
+  color: #ffffff;
+  margin-left: 6px;
+  font-size: 11px;
+}
+
+.wa-active-adv-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 12px;
+  background: var(--primary-subtle);
+  border: 1px solid var(--primary-border);
+  border-radius: var(--radius-full);
+  font-size: 12.5px;
+  color: var(--primary);
+}
+
+.wa-active-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+
+.wa-filter-badge-sub {
+  color: var(--primary);
+  font-weight: 600;
+}
+
 .filter-dates-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));

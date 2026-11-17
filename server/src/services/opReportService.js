@@ -482,6 +482,9 @@ export async function sendUnsentReportsWhatsApp(dateFolder, { triggeredBy = 'sta
               triggeredBy,
               patientName: rec.name || '',
               department: rec.department || '',
+              doctor: rec.doctor || '',
+              visitType: rec.visitType || '',
+              patientType: rec.patientType || '',
               liveMode: true,
             },
           });
@@ -835,7 +838,12 @@ export async function processOpDate(dateFolder, { force = false } = {}) {
               template: watiSettings.labReportTemplate,
               log: {
                 trigger: 'auto',
-                patientName: p.recordFields.name,
+                triggeredBy: 'system',
+                patientName: p.recordFields.name || '',
+                department: p.recordFields.department || '',
+                doctor: p.recordFields.doctor || '',
+                visitType: p.recordFields.visitType || '',
+                patientType: p.recordFields.patientType || '',
                 template: watiSettings.labReportTemplate,
                 liveMode: true,
               },

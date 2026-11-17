@@ -49,6 +49,15 @@ function describeFilters(q) {
   if (q.status) parts.push(`Status: ${String(q.status).split(',').map((s) => STATUS_LABEL[s] || s).join(', ')}`);
   if (q.document) parts.push(`Document: ${DOC_LABEL[q.document] || q.document}`);
   if (q.trigger) parts.push(`Trigger: ${TRIGGER_LABEL[q.trigger] || q.trigger}`);
+  if (q.regNo) parts.push(`UHID: ${q.regNo}`);
+  if (q.patientName) parts.push(`Patient: ${q.patientName}`);
+  if (q.mobile) parts.push(`Mobile: ${q.mobile}`);
+  if (q.department) parts.push(`Dept: ${q.department}`);
+  if (q.doctor) parts.push(`Doctor: ${q.doctor}`);
+  if (q.visitType) parts.push(`Visit: ${q.visitType}`);
+  if (q.patientType) parts.push(`Type: ${q.patientType}`);
+  if (q.liveMode) parts.push(`Mode: ${q.liveMode === 'live' || q.liveMode === 'true' ? 'Live' : 'Test'}`);
+  if (q.triggeredBy) parts.push(`Staff: ${q.triggeredBy}`);
   if (q.q) parts.push(`Search: "${q.q}"`);
   return parts.filter(Boolean).join(' · ');
 }

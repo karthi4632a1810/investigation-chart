@@ -11,7 +11,19 @@ import {
   refreshWhatsappStatuses,
   retryWhatsappMessage,
 } from '../../api/client';
-import { AlertIcon, CheckIcon, CloseIcon, CopyIcon, RefreshIcon, SearchIcon, WhatsAppIcon } from '../Icons';
+import {
+  AlertIcon,
+  CalendarIcon,
+  CheckIcon,
+  ClockIcon,
+  CloseIcon,
+  CopyIcon,
+  FilterIcon,
+  RefreshIcon,
+  RotateCcwIcon,
+  SearchIcon,
+  WhatsAppIcon,
+} from '../Icons';
 import { track } from '../../utils/audit';
 import { ChartCard, Columns, Delta, HBars, LegendItem, RateLines, StackedColumns, StackedHBars, StatTile } from './Charts';
 
@@ -418,7 +430,7 @@ function PatientsTable({ patients, onOpen, changed }) {
                 <td>
                   <div className="wa-cell-main">{p.patientName || '—'}</div>
                   <div className="wa-cell-sub">
-                    {[p.regNo, p.reportDate && `reported ${dmy(p.reportDate)}`, p.department].filter(Boolean).join(' · ') || 'Imported from WATI'}
+                    {[p.regNo, p.reportDate && `reported ${dmy(p.reportDate)}`, p.department, p.doctor].filter(Boolean).join(' · ') || 'Imported from WATI'}
                   </div>
                 </td>
                 <td onClick={(e) => e.stopPropagation()}>
@@ -766,6 +778,436 @@ function WatiCard({ info, now, readOnly = false }) {
   );
 }
 
+function AdvancedMonitorFilter({
+  advFilters,
+  onAdvChange,
+  preset,
+  onPresetChange,
+  range,
+  onRangeDateChange,
+  basis,
+  onBasisChange,
+  fromTime,
+  onFromTimeChange,
+  toTime,
+  onToTimeChange,
+  status,
+  onStatusChange,
+  docFilter,
+  onDocChange,
+  trigger,
+  onTriggerChange,
+  search,
+  onSearchChange,
+  onApply,
+  onClearAll,
+  onClose,
+  loading,
+}) {
+  function setAdv(key) {
+    return (e) => onAdvChange((prev) => ({ ...prev, [key]: e.target.value }));
+  }
+
+  return (
+    <div className="advanced-search-container enhanced-search-panel wa-adv-panel">
+      <div className="advanced-search-header-bar">
+        <div className="search-panel-title-wrap">
+          <div className="panel-badge-icon">
+            <FilterIcon size={20} />
+          </div>
+          <div>
+            <h3 className="panel-title">Advanced WhatsApp Analytics Filter</h3>
+            <p className="panel-subtitle">
+              Filter WhatsApp delivery metrics, funnel, reachability, charts and message history by patient, doctor, department, visit type, status, or trigger.
+            </p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          className="btn-panel-reset"
+          onClick={onClearAll}
+          title="Reset all filter inputs"
+        >
+          <RotateCcwIcon size={13} />
+          <span>Reset All Filters</span>
+        </button>
+      </div>
+
+      <form
+        className="enhanced-search-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          onApply();
+        }}
+      >
+        {/* Search anything */}
+        <div className="filter-card-section">
+          <div className="enhanced-field search-anything-field">
+            <label htmlFor="wa-filter-any">Search anything</label>
+            <div className="field-input-box">
+              <input
+                id="wa-filter-any"
+                value={search}
+                onChange={(e) => onSearchChange(e.target.value)}
+                placeholder="Name, UHID, mobile (any format), consulting doctor, department, or staff username"
+                className="filter-control"
+                autoComplete="off"
+              />
+            </div>
+            <small className="search-anything-hint">
+              Searches across all message logs, OP reports, and sender usernames. Combine with any field below.
+            </small>
+          </div>
+        </div>
+
+        {/* Section 1: Patient & Contact Identifiers */}
+        <div className="filter-card-section">
+          <div className="section-title-tag">
+            <span className="tag-dot" />
+            <span>Patient & Contact Identifiers</span>
+          </div>
+
+          <div className="filter-input-grid">
+            <div className="enhanced-field">
+              <label htmlFor="wa-filter-reg">UHID / Reg No</label>
+              <div className="field-input-box">
+                <input
+                  id="wa-filter-reg"
+                  value={advFilters.regNo}
+                  onChange={setAdv('regNo')}
+                  placeholder="e.g. 4585108"
+                  className="filter-control"
+                />
+              </div>
+            </div>
+
+            <div className="enhanced-field">
+              <label htmlFor="wa-filter-name">Patient Name</label>
+              <div className="field-input-box">
+                <input
+                  id="wa-filter-name"
+                  value={advFilters.patientName}
+                  onChange={setAdv('patientName')}
+                  placeholder="e.g. Saraswathi"
+                  className="filter-control"
+                />
+              </div>
+            </div>
+
+            <div className="enhanced-field">
+              <label htmlFor="wa-filter-mobile">Phone / WhatsApp Number</label>
+              <div className="field-input-box">
+                <input
+                  id="wa-filter-mobile"
+                  value={advFilters.mobile}
+                  onChange={setAdv('mobile')}
+                  placeholder="e.g. 9840123456"
+                  className="filter-control"
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Section 2: Clinical & Visit Details */}
+        <div className="filter-card-section">
+          <div className="section-title-tag">
+            <span className="tag-dot" />
+            <span>Clinical & Visit Details</span>
+          </div>
+
+          <div className="filter-input-grid">
+            <div className="enhanced-field">
+              <label htmlFor="wa-filter-dept">Department</label>
+              <div className="field-input-box">
+                <input
+                  id="wa-filter-dept"
+                  value={advFilters.department}
+                  onChange={setAdv('department')}
+                  placeholder="e.g. General Medicine, Nephrology"
+                  className="filter-control"
+                />
+              </div>
+            </div>
+
+            <div className="enhanced-field">
+              <label htmlFor="wa-filter-doc">Consulting Doctor</label>
+              <div className="field-input-box">
+                <input
+                  id="wa-filter-doc"
+                  value={advFilters.doctor}
+                  onChange={setAdv('doctor')}
+                  placeholder="e.g. Dr Prabhavathi"
+                  className="filter-control"
+                />
+              </div>
+            </div>
+
+            <div className="enhanced-field">
+              <label htmlFor="wa-filter-visit">Visit Type</label>
+              <div className="field-input-box">
+                <input
+                  id="wa-filter-visit"
+                  value={advFilters.visitType}
+                  onChange={setAdv('visitType')}
+                  placeholder="e.g. New / Review"
+                  className="filter-control"
+                />
+              </div>
+            </div>
+
+            <div className="enhanced-field">
+              <label htmlFor="wa-filter-ptype">Patient Type</label>
+              <div className="field-input-box">
+                <input
+                  id="wa-filter-ptype"
+                  value={advFilters.patientType}
+                  onChange={setAdv('patientType')}
+                  placeholder="General / Corporate"
+                  className="filter-control"
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Section 3: Message & Delivery Attributes */}
+        <div className="filter-card-section">
+          <div className="section-title-tag">
+            <span className="tag-dot" />
+            <span>Message & Delivery Attributes</span>
+          </div>
+
+          <div className="filter-input-grid">
+            <div className="enhanced-field">
+              <label htmlFor="wa-filter-status">Delivery Status</label>
+              <div className="field-input-box">
+                <select
+                  id="wa-filter-status"
+                  value={status}
+                  onChange={(e) => onStatusChange(e.target.value)}
+                  className="filter-control"
+                >
+                  <option value="">All Statuses</option>
+                  <option value="read">Read (Blue ticks)</option>
+                  <option value="delivered">Delivered (Double ticks)</option>
+                  <option value="sent">Sent (Accepted by WATI)</option>
+                  <option value="pending">Pending</option>
+                  <option value="failed">Failed to send</option>
+                  <option value="nowa">Not on WhatsApp</option>
+                  <option value="stuck6">Stuck &gt; 6 hours</option>
+                  <option value="unread24">Delivered, unread &gt; 24h</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="enhanced-field">
+              <label htmlFor="wa-filter-doc-type">Document Type</label>
+              <div className="field-input-box">
+                <select
+                  id="wa-filter-doc-type"
+                  value={docFilter}
+                  onChange={(e) => onDocChange(e.target.value)}
+                  className="filter-control"
+                >
+                  <option value="">All Documents</option>
+                  {Object.entries(DOCUMENT_LABEL).map(([k, v]) => (
+                    <option key={k} value={k}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="enhanced-field">
+              <label htmlFor="wa-filter-trigger">Trigger Source</label>
+              <div className="field-input-box">
+                <select
+                  id="wa-filter-trigger"
+                  value={trigger}
+                  onChange={(e) => onTriggerChange(e.target.value)}
+                  className="filter-control"
+                >
+                  <option value="">All Triggers</option>
+                  {Object.entries(TRIGGER_LABEL).map(([k, v]) => (
+                    <option key={k} value={k}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="enhanced-field">
+              <label htmlFor="wa-filter-livemode">Delivery Mode</label>
+              <div className="field-input-box">
+                <select
+                  id="wa-filter-livemode"
+                  value={advFilters.liveMode}
+                  onChange={setAdv('liveMode')}
+                  className="filter-control"
+                >
+                  <option value="">All Modes</option>
+                  <option value="live">Live Mode Only (Real Patients)</option>
+                  <option value="test">Test Mode Only (Fixed Test Number)</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="enhanced-field">
+              <label htmlFor="wa-filter-triggeredby">Triggered By / Staff</label>
+              <div className="field-input-box">
+                <input
+                  id="wa-filter-triggeredby"
+                  value={advFilters.triggeredBy}
+                  onChange={setAdv('triggeredBy')}
+                  placeholder="e.g. system, staff username"
+                  className="filter-control"
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Section 4: Period & Timing Window */}
+        <div className="filter-card-section">
+          <div className="section-header-flex">
+            <div className="section-title-tag">
+              <span className="tag-dot" />
+              <span>OP Period & Timing Window</span>
+            </div>
+
+            {/* Quick Range Presets */}
+            <div className="filter-presets-row">
+              <span className="preset-label-mini">Presets:</span>
+              <button
+                type="button"
+                className={`btn-preset-mini ${preset === 'today' ? 'is-active' : ''}`}
+                onClick={() => onPresetChange('today')}
+              >
+                Today
+              </button>
+              <button
+                type="button"
+                className={`btn-preset-mini ${preset === 'yesterday' ? 'is-active' : ''}`}
+                onClick={() => onPresetChange('yesterday')}
+              >
+                Yesterday
+              </button>
+              <button
+                type="button"
+                className={`btn-preset-mini ${preset === '7d' ? 'is-active' : ''}`}
+                onClick={() => onPresetChange('7d')}
+              >
+                Last 7 Days
+              </button>
+              <button
+                type="button"
+                className={`btn-preset-mini ${preset === '30d' ? 'is-active' : ''}`}
+                onClick={() => onPresetChange('30d')}
+              >
+                Last 30 Days
+              </button>
+              <button
+                type="button"
+                className={`btn-preset-mini ${preset === 'month' ? 'is-active' : ''}`}
+                onClick={() => onPresetChange('month')}
+              >
+                This Month
+              </button>
+            </div>
+          </div>
+
+          <div className="filter-input-grid">
+            <div className="enhanced-field">
+              <label>Date Filter Basis</label>
+              <div className="field-input-box">
+                <select
+                  value={basis}
+                  onChange={(e) => onBasisChange(e.target.value)}
+                  className="filter-control"
+                >
+                  <option value="report">Report Date (OP Visit Filing Date)</option>
+                  <option value="sent">Sent Date (Actual Send Timestamp)</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="enhanced-field">
+              <label htmlFor="wa-filter-from">From Date</label>
+              <div className="field-input-box">
+                <input
+                  id="wa-filter-from"
+                  type="date"
+                  value={range.from}
+                  onChange={(e) => onRangeDateChange('from', e.target.value)}
+                  className="filter-control"
+                />
+              </div>
+            </div>
+
+            <div className="enhanced-field">
+              <label htmlFor="wa-filter-to">To Date</label>
+              <div className="field-input-box">
+                <input
+                  id="wa-filter-to"
+                  type="date"
+                  value={range.to}
+                  onChange={(e) => onRangeDateChange('to', e.target.value)}
+                  className="filter-control"
+                />
+              </div>
+            </div>
+
+            <div className="enhanced-field">
+              <label htmlFor="wa-filter-from-time">From Time (optional)</label>
+              <div className="field-input-box">
+                <input
+                  id="wa-filter-from-time"
+                  type="time"
+                  value={fromTime}
+                  onChange={(e) => onFromTimeChange(e.target.value)}
+                  className="filter-control"
+                />
+              </div>
+            </div>
+
+            <div className="enhanced-field">
+              <label htmlFor="wa-filter-to-time">To Time (optional)</label>
+              <div className="field-input-box">
+                <input
+                  id="wa-filter-to-time"
+                  type="time"
+                  value={toTime}
+                  onChange={(e) => onToTimeChange(e.target.value)}
+                  className="filter-control"
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Action Buttons Bar */}
+        <div className="enhanced-actions-bar">
+          <button type="submit" className="btn btn-primary btn-execute-search" disabled={loading}>
+            <SearchIcon size={18} />
+            <span>{loading ? 'Updating Analytics…' : 'Apply Filter & View Analytics'}</span>
+          </button>
+          <button type="button" className="btn btn-secondary btn-clear-filters" onClick={onClearAll}>
+            <RotateCcwIcon size={14} />
+            <span>Clear All Filters</span>
+          </button>
+          <button type="button" className="btn btn-secondary" onClick={onClose}>
+            <span>Close Advanced Panel</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
 // ---- the dashboard ------------------------------------------------------------
 
 const BASIS_KEY = 'wa-monitor-basis';
@@ -785,11 +1227,23 @@ export default function AdminDashboard({ readOnly = false, navRequest, canExport
   const [fromTime, setFromTime] = useState('');
   const [toTime, setToTime] = useState('');
   const [custom, setCustom] = useState(() => presetRange('yesterday'));
+  const [filterMode, setFilterMode] = useState('quick'); // 'quick' | 'advanced'
   const [statuses, setStatuses] = useState([]);
   const [docFilter, setDocFilter] = useState('');
   const [trigger, setTrigger] = useState('');
   const [search, setSearch] = useState('');
   const [q, setQ] = useState('');
+  const [advFilters, setAdvFilters] = useState({
+    regNo: '',
+    patientName: '',
+    mobile: '',
+    department: '',
+    doctor: '',
+    visitType: '',
+    patientType: '',
+    liveMode: '',
+    triggeredBy: '',
+  });
   const [page, setPage] = useState(1);
   const [tableView, setTableView] = useState('patients'); // 'patients' | 'messages'
   const [patients, setPatients] = useState(null);
@@ -815,10 +1269,79 @@ export default function AdminDashboard({ readOnly = false, navRequest, canExport
   const lastStatus = useRef(new Map());
   const [changedRows, setChangedRows] = useState(new Set());
 
+  const activeAdvCount = useMemo(() => {
+    let n = 0;
+    if (advFilters.regNo?.trim()) n++;
+    if (advFilters.patientName?.trim()) n++;
+    if (advFilters.mobile?.trim()) n++;
+    if (advFilters.department?.trim()) n++;
+    if (advFilters.doctor?.trim()) n++;
+    if (advFilters.visitType?.trim()) n++;
+    if (advFilters.patientType?.trim()) n++;
+    if (advFilters.liveMode) n++;
+    if (advFilters.triggeredBy?.trim()) n++;
+    return n;
+  }, [advFilters]);
+
+  function clearAdvFilters() {
+    setAdvFilters({
+      regNo: '',
+      patientName: '',
+      mobile: '',
+      department: '',
+      doctor: '',
+      visitType: '',
+      patientType: '',
+      liveMode: '',
+      triggeredBy: '',
+    });
+  }
+
+  function clearAllFilters() {
+    setStatuses([]);
+    setDocFilter('');
+    setTrigger('');
+    setSearch('');
+    setQ('');
+    setFromTime('');
+    setToTime('');
+    clearAdvFilters();
+  }
+
+  function handlePresetSelect(p) {
+    const r = presetRange(p);
+    setPreset(p);
+    if (r) setCustom(r);
+  }
+
+  function handleRangeDateChange(field, val) {
+    setPreset('custom');
+    setCustom((cur) => ({ ...cur, [field]: val }));
+  }
+
   const range = preset === 'custom' ? custom : presetRange(preset);
   const params = useMemo(
-    () => ({ from: range.from, to: range.to, basis, fromTime, toTime, status: statuses, document: docFilter, trigger, q }),
-    [range.from, range.to, basis, fromTime, toTime, statuses, docFilter, trigger, q],
+    () => ({
+      from: range.from,
+      to: range.to,
+      basis,
+      fromTime: fromTime || undefined,
+      toTime: toTime || undefined,
+      status: statuses.length ? statuses : undefined,
+      document: docFilter || undefined,
+      trigger: trigger || undefined,
+      q: q || undefined,
+      regNo: advFilters.regNo?.trim() || undefined,
+      patientName: advFilters.patientName?.trim() || undefined,
+      mobile: advFilters.mobile?.trim() || undefined,
+      department: advFilters.department?.trim() || undefined,
+      doctor: advFilters.doctor?.trim() || undefined,
+      visitType: advFilters.visitType?.trim() || undefined,
+      patientType: advFilters.patientType?.trim() || undefined,
+      liveMode: advFilters.liveMode || undefined,
+      triggeredBy: advFilters.triggeredBy?.trim() || undefined,
+    }),
+    [range.from, range.to, basis, fromTime, toTime, statuses, docFilter, trigger, q, advFilters],
   );
 
   // "Open in WhatsApp Monitor" from Ask AI: take over its filters.
@@ -836,6 +1359,20 @@ export default function AdminDashboard({ readOnly = false, navRequest, canExport
     setDocFilter(m.document || '');
     setTrigger(m.trigger || '');
     setSearch(m.q || '');
+    if (m.regNo || m.patientName || m.department || m.doctor || m.liveMode) {
+      setAdvFilters((prev) => ({
+        ...prev,
+        regNo: m.regNo || prev.regNo,
+        patientName: m.patientName || prev.patientName,
+        mobile: m.mobile || prev.mobile,
+        department: m.department || prev.department,
+        doctor: m.doctor || prev.doctor,
+        visitType: m.visitType || prev.visitType,
+        patientType: m.patientType || prev.patientType,
+        liveMode: m.liveMode || prev.liveMode,
+        triggeredBy: m.triggeredBy || prev.triggeredBy,
+      }));
+    }
     if (m.tableView) setTableView(m.tableView === 'messages' ? 'messages' : 'patients');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [navRequest?.id]);
@@ -854,6 +1391,15 @@ export default function AdminDashboard({ readOnly = false, navRequest, canExport
         params.status?.length ? `status ${params.status.join(',')}` : '',
         params.document && `document ${params.document}`,
         params.trigger && `trigger ${params.trigger}`,
+        params.regNo && `UHID ${params.regNo}`,
+        params.patientName && `patient ${params.patientName}`,
+        params.mobile && `mobile ${params.mobile}`,
+        params.department && `dept ${params.department}`,
+        params.doctor && `doctor ${params.doctor}`,
+        params.visitType && `visit ${params.visitType}`,
+        params.patientType && `type ${params.patientType}`,
+        params.liveMode && `mode ${params.liveMode}`,
+        params.triggeredBy && `by ${params.triggeredBy}`,
         params.q && `search “${params.q}”`,
       ].filter(Boolean);
       track('filter_change', { screen: 'admin', details: { summary: parts.join(' · ') } });
@@ -1059,133 +1605,198 @@ export default function AdminDashboard({ readOnly = false, navRequest, canExport
         </div>
       </header>
 
-      {/* One filter row: scopes every tile, chart and the table below. */}
-      <div className="wa-filters">
-        <div className="wa-date-row">
-        <div className="wa-presets" role="group" aria-label="Date range">
-          {PRESETS.map((p) => (
-            <button key={p.id} type="button" className={preset === p.id ? 'is-on' : ''} onClick={() => setPreset(p.id)}>
-              {p.label}
-            </button>
-          ))}
-        </div>
-        <div className="wa-basis" role="radiogroup" aria-label="Dates by">
-          <span>Dates by</span>
+      {/* Mode Switcher: Quick Filters vs Advanced Filter */}
+      <div className="reports-mode-row wa-filter-mode-row">
+        <div className="tabs modern-tabs no-print">
           <button
             type="button"
-            role="radio"
-            aria-checked={basis === 'report'}
-            className={basis === 'report' ? 'is-on' : ''}
-            onClick={() => chooseBasis('report')}
-            title="The OP patient's report date — the date the reports are filed under. Today = today's patients only."
+            className={`tab-btn ${filterMode === 'quick' ? 'active' : ''}`}
+            onClick={() => setFilterMode('quick')}
           >
-            Report date
+            <ClockIcon size={16} />
+            <span>Quick Filters</span>
           </button>
           <button
             type="button"
-            role="radio"
-            aria-checked={basis === 'sent'}
-            className={basis === 'sent' ? 'is-on' : ''}
-            onClick={() => chooseBasis('sent')}
-            title="When the WhatsApp message went out — includes earlier patients' reports sent or re-sent in this period."
+            className={`tab-btn ${filterMode === 'advanced' ? 'active' : ''}`}
+            onClick={() => setFilterMode('advanced')}
           >
-            Sent date
+            <FilterIcon size={16} />
+            <span>Advanced Filter</span>
+            {activeAdvCount > 0 && <span className="wa-chip-count is-active-badge">{activeAdvCount}</span>}
           </button>
         </div>
-        <div className="wa-time" role="group" aria-label="Time of day">
-          <span>Time</span>
-          <input type="time" value={fromTime} onChange={(e) => setFromTime(e.target.value)} aria-label="From time" />
-          <span>to</span>
-          <input type="time" value={toTime} onChange={(e) => setToTime(e.target.value)} aria-label="To time" />
-          {(fromTime || toTime) && (
+
+        {activeAdvCount > 0 && filterMode === 'quick' && (
+          <div className="wa-active-adv-banner no-print">
+            <span className="wa-active-tag">
+              <FilterIcon size={14} />
+              <span>{activeAdvCount} advanced filter{activeAdvCount === 1 ? '' : 's'} active</span>
+            </span>
             <button
               type="button"
-              className="wa-time-clear"
-              onClick={() => {
-                setFromTime('');
-                setToTime('');
-              }}
-              aria-label="Clear time"
-              title="All day"
+              className="btn-panel-reset"
+              onClick={clearAdvFilters}
+              title="Clear all advanced filters"
             >
-              ×
+              <RotateCcwIcon size={12} />
+              <span>Clear Advanced</span>
             </button>
-          )}
-        </div>
-        </div>
-        {preset === 'custom' && (
-          <div className="wa-custom">
-            <input type="date" value={custom.from} max={custom.to} onChange={(e) => setCustom((c) => ({ ...c, from: e.target.value }))} aria-label="From" />
-            <span>to</span>
-            <input type="date" value={custom.to} min={custom.from} onChange={(e) => setCustom((c) => ({ ...c, to: e.target.value }))} aria-label="To" />
           </div>
         )}
-        <div className="wa-filter-row">
-          <div className="wa-status-chips" role="group" aria-label="Status">
-            {CHIP_ORDER.map((s) => (
-                <button key={s} type="button" className={`wa-chip ${statuses.includes(s) ? 'is-on' : ''}`} onClick={() => toggleStatus(s)} aria-pressed={statuses.includes(s)}>
-                  <StatusIcon status={s} size={14} />
-                  {STATUS[s].label}
-                  <span className="wa-chip-count">{s === 'nowa' ? summary?.notOnWhatsApp?.messages ?? 0 : s === 'failed' ? summary?.failedToSend ?? 0 : counts[s] ?? 0}</span>
-                </button>
-              ))}
-            {statuses
-              .filter((st) => SPECIAL_FILTER_LABEL[st])
-              .map((st) => (
-                <button key={st} type="button" className="wa-chip is-on" onClick={() => toggleStatus(st)} title="Remove this filter">
-                  {SPECIAL_FILTER_LABEL[st]} ×
-                </button>
-              ))}
+      </div>
+
+      {filterMode === 'advanced' ? (
+        <AdvancedMonitorFilter
+          advFilters={advFilters}
+          onAdvChange={setAdvFilters}
+          preset={preset}
+          onPresetChange={handlePresetSelect}
+          range={range}
+          onRangeDateChange={handleRangeDateChange}
+          basis={basis}
+          onBasisChange={chooseBasis}
+          fromTime={fromTime}
+          onFromTimeChange={setFromTime}
+          toTime={toTime}
+          onToTimeChange={setToTime}
+          status={statuses[0] || ''}
+          onStatusChange={(val) => setStatuses(val ? [val] : [])}
+          docFilter={docFilter}
+          onDocChange={setDocFilter}
+          trigger={trigger}
+          onTriggerChange={setTrigger}
+          search={search}
+          onSearchChange={setSearch}
+          onApply={() => load()}
+          onClearAll={clearAllFilters}
+          onClose={() => setFilterMode('quick')}
+          loading={loading}
+        />
+      ) : (
+        <div className="wa-filters">
+          <div className="wa-date-row">
+          <div className="wa-presets" role="group" aria-label="Date range">
+            {PRESETS.map((p) => (
+              <button key={p.id} type="button" className={preset === p.id ? 'is-on' : ''} onClick={() => setPreset(p.id)}>
+                {p.label}
+              </button>
+            ))}
           </div>
-          <select value={docFilter} onChange={(e) => setDocFilter(e.target.value)} aria-label="Document">
-            <option value="">All documents</option>
-            {Object.entries(DOCUMENT_LABEL).map(([k, v]) => (
-              <option key={k} value={k}>
-                {v}
-              </option>
-            ))}
-          </select>
-          <select value={trigger} onChange={(e) => setTrigger(e.target.value)} aria-label="Trigger">
-            <option value="">All triggers</option>
-            {Object.entries(TRIGGER_LABEL).map(([k, v]) => (
-              <option key={k} value={k}>
-                {v}
-              </option>
-            ))}
-          </select>
-          <label className="wa-search">
-            <SearchIcon size={15} />
-            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Patient, UHID, number or staff" />
-          </label>
-          {(statuses.length > 0 || docFilter || trigger || search || fromTime || toTime) && (
+          <div className="wa-basis" role="radiogroup" aria-label="Dates by">
+            <span>Dates by</span>
             <button
               type="button"
-              className="wa-clear"
-              onClick={() => {
-                setStatuses([]);
-                setDocFilter('');
-                setTrigger('');
-                setSearch('');
-                setFromTime('');
-                setToTime('');
-              }}
+              role="radio"
+              aria-checked={basis === 'report'}
+              className={basis === 'report' ? 'is-on' : ''}
+              onClick={() => chooseBasis('report')}
+              title="The OP patient's report date — the date the reports are filed under. Today = today's patients only."
             >
-              Clear filters
+              Report date
             </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={basis === 'sent'}
+              className={basis === 'sent' ? 'is-on' : ''}
+              onClick={() => chooseBasis('sent')}
+              title="When the WhatsApp message went out — includes earlier patients' reports sent or re-sent in this period."
+            >
+              Sent date
+            </button>
+          </div>
+          <div className="wa-time" role="group" aria-label="Time of day">
+            <span>Time</span>
+            <input type="time" value={fromTime} onChange={(e) => setFromTime(e.target.value)} aria-label="From time" />
+            <span>to</span>
+            <input type="time" value={toTime} onChange={(e) => setToTime(e.target.value)} aria-label="To time" />
+            {(fromTime || toTime) && (
+              <button
+                type="button"
+                className="wa-time-clear"
+                onClick={() => {
+                  setFromTime('');
+                  setToTime('');
+                }}
+                aria-label="Clear time"
+                title="All day"
+              >
+                ×
+              </button>
+            )}
+          </div>
+          </div>
+          {preset === 'custom' && (
+            <div className="wa-custom">
+              <input type="date" value={custom.from} max={custom.to} onChange={(e) => setCustom((c) => ({ ...c, from: e.target.value }))} aria-label="From" />
+              <span>to</span>
+              <input type="date" value={custom.to} min={custom.from} onChange={(e) => setCustom((c) => ({ ...c, to: e.target.value }))} aria-label="To" />
+            </div>
           )}
+          <div className="wa-filter-row">
+            <div className="wa-status-chips" role="group" aria-label="Status">
+              {CHIP_ORDER.map((s) => (
+                  <button key={s} type="button" className={`wa-chip ${statuses.includes(s) ? 'is-on' : ''}`} onClick={() => toggleStatus(s)} aria-pressed={statuses.includes(s)}>
+                    <StatusIcon status={s} size={14} />
+                    {STATUS[s].label}
+                    <span className="wa-chip-count">{s === 'nowa' ? summary?.notOnWhatsApp?.messages ?? 0 : s === 'failed' ? summary?.failedToSend ?? 0 : counts[s] ?? 0}</span>
+                  </button>
+                ))}
+              {statuses
+                .filter((st) => SPECIAL_FILTER_LABEL[st])
+                .map((st) => (
+                  <button key={st} type="button" className="wa-chip is-on" onClick={() => toggleStatus(st)} title="Remove this filter">
+                    {SPECIAL_FILTER_LABEL[st]} ×
+                  </button>
+                ))}
+            </div>
+            <select value={docFilter} onChange={(e) => setDocFilter(e.target.value)} aria-label="Document">
+              <option value="">All documents</option>
+              {Object.entries(DOCUMENT_LABEL).map(([k, v]) => (
+                <option key={k} value={k}>
+                  {v}
+                </option>
+              ))}
+            </select>
+            <select value={trigger} onChange={(e) => setTrigger(e.target.value)} aria-label="Trigger">
+              <option value="">All triggers</option>
+              {Object.entries(TRIGGER_LABEL).map(([k, v]) => (
+                <option key={k} value={k}>
+                  {v}
+                </option>
+              ))}
+            </select>
+            <label className="wa-search">
+              <SearchIcon size={15} />
+              <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Patient, UHID, number or staff" />
+            </label>
+            {(statuses.length > 0 || docFilter || trigger || search || fromTime || toTime || activeAdvCount > 0) && (
+              <button
+                type="button"
+                className="wa-clear"
+                onClick={clearAllFilters}
+              >
+                Clear filters
+              </button>
+            )}
+          </div>
+          <div className="wa-range-note">
+            {basis === 'report' ? 'OP patients ' : 'Messages sent '}
+            <b>
+              {range.from === range.to ? dmy(range.from) : `${dmy(range.from)} to ${dmy(range.to)}`}
+              {(fromTime || toTime) && `, ${fromTime || '00:00'}–${toTime || '23:59'}`}
+            </b>
+            {summary &&
+              (basis === 'report'
+                ? ` · ${summary.patients} patient${summary.patients === 1 ? '' : 's'} · ${summary.total} message${summary.total === 1 ? '' : 's'}`
+                : ` · ${summary.total} message${summary.total === 1 ? '' : 's'}${summary.patients ? ` · ${summary.patients} patient${summary.patients === 1 ? '' : 's'}` : ''}`)}
+            {activeAdvCount > 0 && (
+              <span className="wa-filter-badge-sub"> · {activeAdvCount} advanced filter{activeAdvCount === 1 ? '' : 's'} active</span>
+            )}
+          </div>
         </div>
-        <div className="wa-range-note">
-          {basis === 'report' ? 'OP patients ' : 'Messages sent '}
-          <b>
-            {range.from === range.to ? dmy(range.from) : `${dmy(range.from)} to ${dmy(range.to)}`}
-            {(fromTime || toTime) && `, ${fromTime || '00:00'}–${toTime || '23:59'}`}
-          </b>
-          {summary &&
-            (basis === 'report'
-              ? ` · ${summary.patients} patient${summary.patients === 1 ? '' : 's'} · ${summary.total} message${summary.total === 1 ? '' : 's'}`
-              : ` · ${summary.total} message${summary.total === 1 ? '' : 's'}${summary.patients ? ` · ${summary.patients} patient${summary.patients === 1 ? '' : 's'}` : ''}`)}
-        </div>
-      </div>
+      )}
 
       {error && (
         <div className="lock-error wa-error" role="alert">
@@ -1631,7 +2242,7 @@ export default function AdminDashboard({ readOnly = false, navRequest, canExport
                       </td>
                       <td>
                         <div className="wa-cell-main">{m.patientName || '—'}</div>
-                        <div className="wa-cell-sub">{m.regNo || (m.imported ? 'Imported from WATI' : '')}</div>
+                        <div className="wa-cell-sub">{[m.regNo, m.reportDate && dmy(m.reportDate), m.department, m.doctor].filter(Boolean).join(' · ') || (m.imported ? 'Imported from WATI' : '')}</div>
                       </td>
                       <td>{m.documentLabel || DOCUMENT_LABEL[m.document]}</td>
                       <td className="wa-mono">

@@ -84,6 +84,9 @@ export async function logSendStart(entry) {
     // The template's "Dear …" name when it isn't the patient's (test messages).
     recipientName: entry.recipientName || null,
     department: entry.department || '',
+    doctor: entry.doctor || '',
+    visitType: entry.visitType || '',
+    patientType: entry.patientType || '',
     toNumber: digitsOnly(entry.toNumber),
     liveMode: Boolean(entry.liveMode),
     // Staff changed the number in the confirm popup before sending.
@@ -805,25 +808,95 @@ function buildFilter(q = {}) {
   }
   if (['lab', 'lab_results', 'other'].includes(q.document)) filter.document = q.document;
   if (['auto', 'manual', 'share', 'imported'].includes(q.trigger)) filter.trigger = q.trigger;
+  if (q.liveMode === 'live' || q.liveMode === 'true') {
+    filter.liveMode = true;
+  } else if (q.liveMode === 'test' || q.liveMode === 'false') {
+    filter.liveMode = { $ne: true };
+  }
+  const reg = String(q.regNo || q.uhid || '').trim();
+  if (reg) {
+    const rx = { $regex: escapeRegex(reg), $options: 'i' };
+    and.push({ $or: [{ regNo: rx }, { uhid: rx }] });
+  }
+  const pName = String(q.patientName || q.name || '').trim();
+  if (pName) {
+    and.push({ patientName: { $regex: escapeRegex(pName), $options: 'i' } });
+  }
+  const mob = String(q.mobile || q.phone || q.toNumber || '').replace(/\D/g, '').trim();
+  if (mob) {
+    and.push({ toNumber: { $regex: escapeRegex(mob) } });
+  }
+  const dept = String(q.department || '').trim();
+  if (dept) {
+    and.push({ department: { $regex: escapeRegex(dept), $options: 'i' } });
+  }
+  const tb = String(q.triggeredBy || '').trim();
+  if (tb) {
+    and.push({ triggeredBy: { $regex: escapeRegex(tb), $options: 'i' } });
+  }
   const search = String(q.q || '').trim().slice(0, 60);
   if (search) {
     const rx = { $regex: escapeRegex(search), $options: 'i' };
-    and.push({ $or: [{ patientName: rx }, { regNo: rx }, { uhid: rx }, { toNumber: { $regex: escapeRegex(search.replace(/\D/g, '') || search) } }, { triggeredBy: rx }] });
+    and.push({
+      $or: [
+        { patientName: rx },
+        { regNo: rx },
+        { uhid: rx },
+        { department: rx },
+        { doctor: rx },
+        { toNumber: { $regex: escapeRegex(search.replace(/\D/g, '') || search) } },
+        { triggeredBy: rx },
+      ],
+    });
   }
   if (and.length) filter.$and = and;
   return filter;
 }
 
 /**
- * buildFilter, plus — for "Report date" with a time window — only the
- * OP patients whose visit time falls inside it.
+ * buildFilter, plus — for "Report date" with a time window, or clinical filters
+ * (doctor, visitType, patientType) — looks up matching OP patients.
  */
 async function resolveFilter(q = {}) {
   const filter = buildFilter(q);
+  const and = filter.$and ? [...filter.$and] : [];
+  delete filter.$and;
+
   const win = timeWindow(q);
+  let timeWinRegs = null;
   if (win && isReportBasis(q.basis) && DATE_RE.test(q.from || '') && DATE_RE.test(q.to || '')) {
-    filter.regNo = { $in: (await visitsInWindow(q.from, q.to, win)).map((r) => r.regNo) };
+    timeWinRegs = (await visitsInWindow(q.from, q.to, win)).map((r) => r.regNo);
   }
+
+  const hasDoc = Boolean(String(q.doctor || '').trim());
+  const hasVisitType = Boolean(String(q.visitType || '').trim());
+  const hasPatientType = Boolean(String(q.patientType || '').trim());
+
+  if (hasDoc || hasVisitType || hasPatientType || timeWinRegs !== null) {
+    const opQuery = {};
+    if (DATE_RE.test(q.from || '') && DATE_RE.test(q.to || '')) {
+      opQuery.date = { $gte: q.from, $lte: q.to };
+    } else if (DATE_RE.test(q.from || '')) {
+      opQuery.date = { $gte: q.from };
+    } else if (DATE_RE.test(q.to || '')) {
+      opQuery.date = { $lte: q.to };
+    }
+    if (hasDoc) opQuery.doctor = { $regex: escapeRegex(String(q.doctor).trim()), $options: 'i' };
+    if (hasVisitType) opQuery.visitType = { $regex: escapeRegex(String(q.visitType).trim()), $options: 'i' };
+    if (hasPatientType) opQuery.patientType = { $regex: escapeRegex(String(q.patientType).trim()), $options: 'i' };
+    if (timeWinRegs !== null) opQuery.regNo = { $in: timeWinRegs };
+
+    const opCol = await getMongoCollection('op_reports');
+    const matchedRegs = (await opCol.find(opQuery, { projection: { _id: 0, regNo: 1 } }).toArray()).map((r) => r.regNo);
+
+    const conditions = [{ regNo: { $in: matchedRegs } }];
+    if (hasDoc) conditions.push({ doctor: { $regex: escapeRegex(String(q.doctor).trim()), $options: 'i' } });
+    if (hasVisitType) conditions.push({ visitType: { $regex: escapeRegex(String(q.visitType).trim()), $options: 'i' } });
+    if (hasPatientType) conditions.push({ patientType: { $regex: escapeRegex(String(q.patientType).trim()), $options: 'i' } });
+    and.push({ $or: conditions });
+  }
+
+  if (and.length) filter.$and = and;
   return filter;
 }
 
@@ -992,6 +1065,7 @@ export async function whatsappActivity(limit = 25) {
 const MESSAGE_FIELDS = [
   'document', 'documentLabel', 'status', 'createdAt', 'acceptedAt', 'deliveredAt', 'readAt', 'failedAt',
   'error', 'failedDetail', 'trigger', 'via', 'triggeredBy', 'attempts', 'nextRetryAt', 'imported', 'notOnWhatsApp',
+  'liveMode', 'doctor', 'visitType', 'patientType',
 ];
 
 /** A patient's overall state: the weakest step across their reports' latest messages. */
@@ -1027,6 +1101,9 @@ export async function whatsappPatients(q = {}) {
           regNo: { $last: '$regNo' },
           patientName: { $last: '$patientName' },
           department: { $last: '$department' },
+          doctor: { $last: '$doctor' },
+          visitType: { $last: '$visitType' },
+          patientType: { $last: '$patientType' },
           toNumber: { $last: '$toNumber' },
           firstAt: { $min: '$createdAt' },
           lastAt: { $max: { $ifNull: ['$readAt', { $ifNull: ['$deliveredAt', { $ifNull: ['$acceptedAt', '$createdAt'] }] }] } },
@@ -1061,6 +1138,9 @@ export async function whatsappPatients(q = {}) {
       regNo: g.regNo,
       patientName: g.patientName,
       department: g.department,
+      doctor: g.doctor,
+      visitType: g.visitType,
+      patientType: g.patientType,
       toNumber: g.toNumber,
       firstAt: g.firstAt,
       lastAt: g.lastAt,
@@ -1209,10 +1289,10 @@ function previousRange(from, to) {
 /**
  * Did every OP patient with lab orders in the range get their report on WhatsApp?
  */
-async function coverage(from, to, win = null) {
+async function coverage(from, to, win = null, q = {}) {
   if (!DATE_RE.test(from || '') || !DATE_RE.test(to || '')) return null;
   let reports = await (await getMongoCollection('op_reports'))
-    .find({ date: { $gte: from, $lte: to } }, { projection: { _id: 0, date: 1, regNo: 1, name: 1, mobile: 1, department: 1, dateCount: 1, reportStatus: 1, visitDate: 1 } })
+    .find({ date: { $gte: from, $lte: to } }, { projection: { _id: 0, date: 1, regNo: 1, name: 1, mobile: 1, department: 1, doctor: 1, visitType: 1, patientType: 1, dateCount: 1, reportStatus: 1, visitDate: 1 } })
     .toArray();
   if (win) {
     const start = istAt(from, win.fromTime).getTime();
@@ -1221,6 +1301,45 @@ async function coverage(from, to, win = null) {
       const t = visitMoment(r)?.getTime();
       return t >= start && t < end;
     });
+  }
+  if (q.regNo) {
+    const rx = new RegExp(escapeRegex(String(q.regNo).trim()), 'i');
+    reports = reports.filter((r) => rx.test(String(r.regNo || '')));
+  }
+  if (q.patientName || q.name) {
+    const rx = new RegExp(escapeRegex(String(q.patientName || q.name).trim()), 'i');
+    reports = reports.filter((r) => rx.test(String(r.name || '')));
+  }
+  if (q.mobile || q.phone) {
+    const mob = String(q.mobile || q.phone).replace(/\D/g, '');
+    if (mob) reports = reports.filter((r) => String(r.mobile || '').replace(/\D/g, '').includes(mob));
+  }
+  if (q.department) {
+    const rx = new RegExp(escapeRegex(String(q.department).trim()), 'i');
+    reports = reports.filter((r) => rx.test(String(r.department || '')));
+  }
+  if (q.doctor) {
+    const rx = new RegExp(escapeRegex(String(q.doctor).trim()), 'i');
+    reports = reports.filter((r) => rx.test(String(r.doctor || '')));
+  }
+  if (q.visitType) {
+    const rx = new RegExp(escapeRegex(String(q.visitType).trim()), 'i');
+    reports = reports.filter((r) => rx.test(String(r.visitType || '')));
+  }
+  if (q.patientType) {
+    const rx = new RegExp(escapeRegex(String(q.patientType).trim()), 'i');
+    reports = reports.filter((r) => rx.test(String(r.patientType || '')));
+  }
+  if (q.q) {
+    const rx = new RegExp(escapeRegex(String(q.q).trim()), 'i');
+    const qMob = String(q.q).replace(/\D/g, '');
+    reports = reports.filter((r) =>
+      rx.test(String(r.name || '')) ||
+      rx.test(String(r.regNo || '')) ||
+      rx.test(String(r.department || '')) ||
+      rx.test(String(r.doctor || '')) ||
+      (qMob && String(r.mobile || '').replace(/\D/g, '').includes(qMob))
+    );
   }
   const c = await collection();
   const msgs = await c
@@ -1411,7 +1530,7 @@ export async function whatsappInsights(q = {}) {
     departments: f.departments.map((d) => ({ department: d._id, total: d.total, delivered: d.delivered, read: d.read, failed: d.failed })),
     staff: f.staff.map((s) => ({ user: s._id || 'unknown', total: s.total, failed: s.failed, manual: s.manual })),
     attention: f.attention[0] ? { ...f.attention[0], _id: undefined } : { fixable: 0, nowa: 0, unread24: 0, stuck6: 0, autoRetrying: 0 },
-    coverage: await coverage(q.from, q.to, isReportBasis(q.basis) ? timeWindow(q) : null),
+    coverage: await coverage(q.from, q.to, isReportBasis(q.basis) ? timeWindow(q) : null, q),
   };
 }
 
