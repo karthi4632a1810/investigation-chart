@@ -560,15 +560,18 @@ async function whatsappStatusFacts() {
   const c = todaySummary.counts;
   const updates = poll.webhook.active ? 'WATI webhook (instant)' : poll.enabled ? `Status checks (max ${poll.dailyChecks}/day)` : 'Off';
 
+  const retryEnabled = Boolean(setting('retry.enabled'));
   const facts = {
     watiConfigured: configured,
     mode: settings.liveEnabled ? 'Live — sent automatically to patients' : 'Test mode — nothing automatic; manual sends go to the test number',
     extraLine: extraLine || null,
     template: config.wati.templateId,
     liveMode: Boolean(settings.liveEnabled),
+    retryEnabled,
+    statusPolling: Boolean(poll.enabled),
     // The app can't ask WATI for free whether it's accepting calls — it only knows what its own calls got back.
     watiApi: refusing
-      ? `REFUSING calls — WATI API usage limit (429) since ${istTime(lastRefused || usage.pausedUntil)}. Refused reports are re-sent automatically.`
+      ? `REFUSING calls — WATI API usage limit (429) since ${istTime(lastRefused || usage.pausedUntil)}. ${retryEnabled ? 'Refused reports are re-sent automatically.' : 'Automatic retries are off — use Retry in WhatsApp Monitor once WATI accepts calls again.'}`
       : lastOk && Date.now() - lastOk.getTime() < 6 * 3600_000
         ? `Accepting calls — the latest call went through at ${istTime(lastOk)}`
         : 'UNKNOWN — this app has made no WATI calls in the last few hours, so it cannot tell whether WATI is accepting. Do not say WhatsApp is working.',
@@ -578,8 +581,14 @@ async function whatsappStatusFacts() {
     refusedByUsageLimitLast24h: queue.refusedByUsageLimitLast24h,
     apiCallsToday: usage.today,
     apiCallsThisMonth: usage.month,
+    wahaConfigured: Boolean(poll.waha?.configured),
+    wahaMode: poll.waha?.mode || 'failover',
+    wahaSendsToday: usage.today?.waha || 0,
+    wahaSendsThisMonth: usage.month?.waha || 0,
+    wahaSessionStatus: poll.waha?.sessionStatus || null,
     statusUpdates: updates,
     lastWebhookEvent: istTime(poll.webhook.lastEventAt),
+    lastWebhookHit: istTime(poll.webhook.lastHitAt),
     lastStatusCheck: istTime(poll.at),
     pdfLinks: link.https ? `https via ${link.baseUrl}, valid ${link.days} days` : `plain http (MinIO), valid ${link.days} days — WATI inbox can't preview them`,
     messagesToday: { ...c, total: todaySummary.total },
@@ -604,6 +613,13 @@ async function whatsappStatusFacts() {
       tone: refusing ? 'bad' : lastOk && Date.now() - lastOk.getTime() < 6 * 3600_000 ? 'ok' : undefined,
     },
     { label: 'API calls', value: `Today ${usage.today.total} · this month ${usage.month.total}` },
+    {
+      label: 'WAHA failsaver',
+      value: poll.waha?.configured
+        ? `${poll.waha.mode} · today ${usage.today?.waha || 0} · month ${usage.month?.waha || 0}${poll.waha.sessionStatus ? ` · ${poll.waha.sessionStatus}` : ''}`
+        : 'Not configured (set WAHA_API_KEY)',
+      tone: poll.waha?.configured && poll.waha.mode !== 'off' ? 'ok' : 'warn',
+    },
     { label: 'Delivery updates', value: updates, tone: poll.webhook.active ? 'ok' : 'warn' },
     { label: 'PDF links', value: link.https ? `https · ${link.days} days` : `http · ${link.days} days`, tone: link.https ? 'ok' : 'warn' },
     { label: 'Today', value: `${todaySummary.total} messages · ${c.sent + c.delivered + c.read} sent · ${c.delivered + c.read} delivered · ${c.read} read · ${c.failed} failed` },

@@ -325,11 +325,14 @@ export async function sendReportsWhatsApp({ dateFolder, ipNo, toNumber, name, no
         result.missing.push(doc.kind);
         continue;
       }
+      const fileName = whatsappFileName(doc.label, ipNo);
       await sendInvestigationReportWhatsApp({
         toNumber,
         name,
         note: documentLine(doc.label, note),
-        pdfUrl: await whatsappPdfUrl(key, whatsappFileName(doc.label, ipNo)),
+        pdfUrl: await whatsappPdfUrl(key, fileName),
+        objectKey: key,
+        fileName,
         log: log && { ...log, document: doc.kind, documentLabel: doc.label, dischargeDate: dateFolder, ipNo },
       });
       result.sent.push({ kind: doc.kind, label: doc.label });

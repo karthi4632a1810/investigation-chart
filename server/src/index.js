@@ -56,7 +56,9 @@ import { buildDischargeExport, DISCHARGE_EXPORT_FORMATS } from './services/disch
 import { sendTestWhatsApp } from './services/whatsappTestService.js';
 import { lookupKey, sendLookupWhatsApp } from './services/labLookupService.js';
 import { chatExportStream, EXPORT_TYPES as CHAT_EXPORT_TYPES } from './services/chatResultsService.js';
-import { checkMessageStatus, retryQueueFacts } from './services/whatsappLogService.js';
+import { checkMessageStatus, ensureRetryAndPollingDisabledOnce, handleWahaWebhook, recordWebhookHit, retryQueueFacts } from './services/whatsappLogService.js';
+import { listWatiWebhooks, registerWatiWebhook } from './services/watiWebhookService.js';
+import { getWahaSessionStatus, isWahaConfigured, isWahaWebhookSecret, registerWahaWebhook, wahaWebhookSecret } from './services/wahaService.js';
 import {
   getPollState,
   getWhatsappMessage,
@@ -94,7 +96,7 @@ export function createApp() {
   const app = express();
 
   app.use(cors());
-  app.use(express.json());
+  app.use(express.json({ limit: '20mb' }));
   app.use(express.urlencoded({ extended: true }));
 
   // Serve static frontend files (React dist)
@@ -132,12 +134,27 @@ export function createApp() {
     }
   });
 
-  /** WATI webhook (Connectors → Webhooks): message sent / delivered / read / failed. */
-  app.post('/api/public/wati-webhook/:key', async (req, res) => {
+  /** WATI webhook (Connectors → Webhooks): verification probe + message sent / delivered / read / failed. */
+  app.get('/api/public/wati-webhook/:key', (req, res) => {
+    if (!isWebhookKey(req.params.key)) return res.status(404).json({ ok: false });
+    recordWebhookHit({ eventType: 'probe' });
+    res.json({ ok: true, webhook: 'wati' });
+  });
+
+  app.post('/api/public/wati-webhook/:key', express.text({ type: 'text/*' }), async (req, res) => {
     if (!isWebhookKey(req.params.key)) return res.status(404).json({ ok: false });
     // Always 200 once the key is right, so WATI doesn't keep re-sending an event.
     try {
-      const events = Array.isArray(req.body) ? req.body : [req.body];
+      let body = req.body;
+      if (typeof body === 'string') {
+        try {
+          body = body.trim() ? JSON.parse(body) : {};
+        } catch {
+          body = {};
+        }
+      }
+      const events = Array.isArray(body) ? body : [body];
+      if (!events.length) recordWebhookHit({ eventType: 'ping' });
       const results = [];
       for (const event of events) results.push(await handleWatiWebhook(event || {}));
       res.json({ ok: true, results });
@@ -145,6 +162,25 @@ export function createApp() {
       console.warn(`[whatsapp] webhook event not processed: ${error.message}`);
       res.json({ ok: true, error: error.message });
     }
+  });
+
+  /** Self-hosted WAHA webhook (message.ack, session.status, message). Replies 200 fast per WAHA guide. */
+  app.get('/api/public/waha-webhook/:key', (req, res) => {
+    if (!isWebhookKey(req.params.key)) return res.status(404).json({ ok: false });
+    res.json({ ok: true, webhook: 'waha' });
+  });
+
+  app.post('/api/public/waha-webhook/:key', (req, res) => {
+    if (!isWebhookKey(req.params.key)) return res.status(404).json({ ok: false });
+    const secretHeader = req.get('X-Webhook-Secret');
+    if (config.waha.webhookSecret && !isWahaWebhookSecret(secretHeader)) {
+      return res.status(401).json({ ok: false });
+    }
+    res.sendStatus(200);
+    const events = Array.isArray(req.body) ? req.body : [req.body];
+    setImmediate(() => {
+      Promise.all(events.map((event) => handleWahaWebhook(event || {}).catch((err) => console.warn(`[waha] webhook event error: ${err.message}`)))).catch(() => {});
+    });
   });
 
   // Audit log: records API actions as they finish (auditMiddleware.js) —
@@ -668,13 +704,21 @@ app.get('/api/detail/:orderid', async (req, res) => {
   /** WATI API calls made (today / this month), status-check state, webhook and link setup. */
   app.get('/api/admin/whatsapp/wati-usage', async (req, res) => {
     try {
+      const canWrite = effectivePermissions(req.user).screens.monitor === 'write';
       res.json({
         ok: true,
         usage: await watiUsage(),
         poll: getPollState(),
         link: whatsappLinkInfo(),
+        waha: {
+          configured: isWahaConfigured(),
+          baseUrl: config.waha.baseUrl,
+          session: config.waha.session,
+        },
         // The webhook URL is a secret — only for those who can change things here.
-        webhookPath: effectivePermissions(req.user).screens.monitor === 'write' ? `/api/public/wati-webhook/${webhookKey()}` : null,
+        webhookPath: canWrite ? `/api/public/wati-webhook/${webhookKey()}` : null,
+        wahaWebhookPath: canWrite ? `/api/public/waha-webhook/${webhookKey()}` : null,
+        wahaWebhookSecret: canWrite ? wahaWebhookSecret() : null,
       });
     } catch (error) {
       res.status(500).json({ ok: false, error: error.message });
@@ -686,6 +730,55 @@ app.get('/api/detail/:orderid', async (req, res) => {
       res.json({ ok: true, poll: await pollWhatsAppStatuses({ force: true }) });
     } catch (error) {
       res.status(500).json({ ok: false, error: error.message });
+    }
+  });
+
+  /** Inspect or register the WATI webhook via WATI's API (on demand only). */
+  app.get('/api/admin/whatsapp/webhook', async (_req, res) => {
+    try {
+      const webhooks = await listWatiWebhooks();
+      res.json({ ok: true, webhooks, webhookPath: `/api/public/wati-webhook/${webhookKey()}` });
+    } catch (error) {
+      res.status(error.status || 500).json({ ok: false, error: error.message, rateLimited: Boolean(error.rateLimited) });
+    }
+  });
+
+  app.post('/api/admin/whatsapp/webhook/register', async (req, res) => {
+    try {
+      const result = await registerWatiWebhook({
+        baseUrl: req.body?.baseUrl,
+        phoneNumber: req.body?.phoneNumber,
+      });
+      res.json(result);
+    } catch (error) {
+      res.status(error.status || 500).json({ ok: false, error: error.message, rateLimited: Boolean(error.rateLimited) });
+    }
+  });
+
+  /** Dry-run check of the local webhook endpoint without calling WATI's API. */
+  app.post('/api/admin/whatsapp/webhook/test', async (_req, res) => {
+    try {
+      const result = await handleWatiWebhook({ eventType: 'webhookTestPing' });
+      res.json({ ok: true, poll: getPollState(), result });
+    } catch (error) {
+      res.status(500).json({ ok: false, error: error.message });
+    }
+  });
+
+  /** Self-hosted WAHA failover session status and webhook registration. */
+  app.get('/api/admin/whatsapp/waha-status', async (_req, res) => {
+    try {
+      res.json({ ok: true, ...(await getWahaSessionStatus()) });
+    } catch (error) {
+      res.status(error.status || 502).json({ ok: false, error: error.message });
+    }
+  });
+
+  app.post('/api/admin/whatsapp/waha-webhook/register', async (req, res) => {
+    try {
+      res.json(await registerWahaWebhook({ baseUrl: req.body?.baseUrl }));
+    } catch (error) {
+      res.status(error.status || 502).json({ ok: false, error: error.message });
     }
   });
 
@@ -951,8 +1044,12 @@ app.get('/api/detail/:orderid', async (req, res) => {
   return app;
 }
 
-// Master Settings first — the scheduler, retries and sessions read them.
+// Master Settings first — then disable legacy auto-retries/polling once so status
+// updates use the WATI webhook without consuming API quota.
 await loadSettings();
+await ensureRetryAndPollingDisabledOnce()
+  .then((r) => r.migrated && console.log(`[whatsapp] disabled automatic retries & status polling (cleared ${r.clearedRetries} queued retry rows)`))
+  .catch((error) => console.warn(`[whatsapp] startup migration skipped: ${error.message}`));
 startSettingsRefresh();
 applyRetention().catch((error) => console.warn(`[audit] retention not updated: ${error.message}`));
 

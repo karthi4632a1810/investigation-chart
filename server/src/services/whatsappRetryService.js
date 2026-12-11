@@ -17,9 +17,9 @@ import { pdfExists, reportObjectKey, reportSummaryObjectKey } from './storageSer
 import { documentLine, sendInvestigationReportWhatsApp } from './watiService.js';
 import { countRetry, retryCallsLeftToday, retryCallsPerDay, watiPausedUntil } from './watiBudget.js';
 import { retryEveryMs } from './whatsappLogService.js';
-import { setting } from './appSettingsService.js';
+import { setting, onSettingsChange } from './appSettingsService.js';
 import { getWatiSettings } from './watiSettingsService.js';
-import { dueRetries, getWhatsappRecord } from './whatsappLogService.js';
+import { clearRetryQueue, dueRetries, getWhatsappRecord } from './whatsappLogService.js';
 
 const RETRY_CHECK_MS = 60 * 1000;
 const LABELS = { lab: 'Lab Report', summary: 'Discharge Summary' };
@@ -40,11 +40,14 @@ export async function retryWhatsAppMessage(id, { auto = false, triggeredBy } = {
   }
 
   const settings = await getWatiSettings();
+  const fileName = whatsappFileName(LABELS[doc.document], doc.ipNo);
   await sendInvestigationReportWhatsApp({
     toNumber: doc.toNumber,
     name: doc.patientName || doc.ipNo,
     note: documentLine(LABELS[doc.document], settings.secondParam),
-    pdfUrl: await whatsappPdfUrl(key, whatsappFileName(LABELS[doc.document], doc.ipNo)),
+    pdfUrl: await whatsappPdfUrl(key, fileName),
+    objectKey: key,
+    fileName,
     log: { existingId: id, auto, triggeredBy: auto ? 'system' : triggeredBy },
   });
   return getWhatsappRecord(id);
@@ -107,6 +110,34 @@ async function runDueRetries() {
   }
 }
 
+let workerTimer = null;
+let listenerRegistered = false;
+
+/** Starts or stops the automatic retry timer according to Master Settings (`retry.enabled`). */
+export function syncWhatsAppRetryWorker() {
+  if (setting('retry.enabled')) {
+    if (!workerTimer) {
+      workerTimer = setInterval(() => runDueRetries().catch(() => {}), RETRY_CHECK_MS);
+      workerTimer.unref?.();
+    }
+    return true;
+  }
+  if (workerTimer) {
+    clearInterval(workerTimer);
+    workerTimer = null;
+  }
+  return false;
+}
+
 export function startWhatsAppRetryWorker() {
-  setInterval(() => runDueRetries().catch(() => {}), RETRY_CHECK_MS).unref?.();
+  syncWhatsAppRetryWorker();
+  if (!listenerRegistered) {
+    listenerRegistered = true;
+    onSettingsChange(async (changes) => {
+      syncWhatsAppRetryWorker();
+      if (changes?.some((c) => c.key === 'retry.enabled') && !setting('retry.enabled')) {
+        await clearRetryQueue().catch(() => {});
+      }
+    });
+  }
 }

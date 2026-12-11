@@ -17,6 +17,7 @@ const HISTORY_KEEP = 100;
 
 const envNum = (name) => (process.env[name] !== undefined && process.env[name] !== '' && Number.isFinite(Number(process.env[name])) ? Number(process.env[name]) : undefined);
 const envBool = (name) => (process.env[name] === undefined || process.env[name] === '' ? undefined : !/^(off|false|0|no)$/i.test(process.env[name]));
+const envStr = (name) => (process.env[name] !== undefined && process.env[name] !== '' ? String(process.env[name]).trim() : undefined);
 
 /** Sections, in the order the screen shows them. */
 export const SECTIONS = [
@@ -49,17 +50,20 @@ export const SETTINGS = [
   // WhatsApp sending
   { key: 'whatsapp.autoSend', section: 'whatsapp', type: 'bool', default: true, label: 'Send automatically in Live mode', help: 'In Live mode each patient’s reports go out as soon as they are made. Off: Live mode only affects the WhatsApp button (staff send by hand).' },
   { key: 'whatsapp.linkDays', section: 'whatsapp', type: 'number', min: 1, max: 7, step: 1, unit: 'days', default: 2, env: 'WHATSAPP_LINK_DAYS', label: 'PDF link in the message works for', help: 'WhatsApp saves the file on the phone when it arrives; the link matters for opening it from WATI’s inbox later.' },
+  { key: 'whatsapp.wahaMode', section: 'whatsapp', type: 'select', options: ['failover', 'waha_only', 'off'], default: 'failover', envStr: 'WAHA_MODE', label: 'Self-hosted WAHA failover', help: 'failover: tries WATI first and switches to self-hosted WAHA automatically when WATI hits its API usage limit (429). waha_only: sends every report directly via WAHA. off: WATI only.' },
+  { key: 'whatsapp.wahaCheckExists', section: 'whatsapp', type: 'bool', default: true, label: 'Check number on WhatsApp before WAHA send', help: 'Calls WAHA check-exists first so non-WhatsApp numbers fail cleanly without sending.' },
+  { key: 'whatsapp.wahaPaceMs', section: 'whatsapp', type: 'number', min: 0, max: 15000, step: 500, unit: 'ms', default: 2000, label: 'Pause between WAHA messages', help: 'Paces consecutive WAHA sends (plus small random jitter) to protect the WhatsApp number.' },
 
   // Retries
-  { key: 'retry.enabled', section: 'retry', type: 'bool', default: true, public: true, label: 'Retry failed reports automatically', help: 'Off: failed reports wait for someone to press Retry in the WhatsApp Monitor.' },
-  { key: 'retry.notOnWhatsApp', section: 'retry', type: 'bool', default: true, public: true, label: 'Also retry “Not on WhatsApp”', help: 'Staff have seen these go through on a retry — the phone was off or out of data.' },
+  { key: 'retry.enabled', section: 'retry', type: 'bool', default: false, envBool: 'WHATSAPP_RETRY_ENABLED', public: true, label: 'Retry failed reports automatically', help: 'Off by default to protect WATI API quota — failed reports wait for someone to press Retry in the WhatsApp Monitor.' },
+  { key: 'retry.notOnWhatsApp', section: 'retry', type: 'bool', default: false, public: true, label: 'Also retry “Not on WhatsApp”', help: 'Only applies when automatic retries are on. Off by default so invalid numbers do not spend API quota.' },
   { key: 'retry.everyHours', section: 'retry', type: 'number', min: 1, max: 24, step: 1, unit: 'hours', default: 6, env: 'WHATSAPP_RETRY_HOURS', public: true, label: 'Retry every', help: '6 hours = 4 tries a day.' },
   { key: 'retry.forDays', section: 'retry', type: 'number', min: 1, max: 7, step: 1, unit: 'days', default: 3, env: 'WHATSAPP_RETRY_DAYS', public: true, label: 'Keep retrying for', help: 'Counted from the first send.' },
   { key: 'retry.quickMinutes', section: 'retry', type: 'number', min: 0, max: 120, step: 5, unit: 'min', default: 15, public: true, label: 'Quick first retry after', help: 'For a plain failure (network, WATI busy) — one fast retry before the hourly rhythm. 0 = no quick retry.' },
   { key: 'retry.dailyCap', section: 'retry', type: 'number', min: 0, max: 5000, step: 50, unit: 'tries / day', default: 300, env: 'WATI_RETRY_CALLS_PER_DAY', label: 'Most automatic tries a day', help: 'A safety cap so retries can never use up WATI’s monthly quota. Retry by hand is never limited.' },
 
   // WATI
-  { key: 'wati.statusPolling', section: 'wati', type: 'bool', default: true, envBool: 'WATI_STATUS_POLL', label: 'Ask WATI for delivered / read ticks', help: 'Not needed once the WATI webhook is connected (it then stops by itself). Off saves quota but ticks only arrive by webhook.' },
+  { key: 'wati.statusPolling', section: 'wati', type: 'bool', default: false, envBool: 'WATI_STATUS_POLL', label: 'Ask WATI for delivered / read ticks', help: 'Off by default — statuses arrive via the WATI webhook without using API quota. Turn on only as a temporary fallback if webhooks are unavailable.' },
   { key: 'wati.statusChecksPerDay', section: 'wati', type: 'number', min: 0, max: 2000, step: 10, unit: 'calls / day', default: 100, env: 'WATI_STATUS_CHECKS_PER_DAY', label: 'Most status checks a day', help: 'Each message is checked 3 times (30 min, 6 h, 24 h after sending), within this allowance.' },
 
   // Discharge automation
@@ -99,6 +103,13 @@ function baseValue(def) {
   if (def.envBool) {
     const v = envBool(def.envBool);
     if (v !== undefined) return v;
+  }
+  if (def.envStr && def.options) {
+    const v = envStr(def.envStr);
+    if (v !== undefined) {
+      const match = def.options.find((o) => String(o).toLowerCase() === v.toLowerCase());
+      if (match !== undefined) return match;
+    }
   }
   return def.default;
 }
@@ -245,7 +256,11 @@ export async function settingsScreen() {
       value: setting(def.key),
       baseValue: baseValue(def),
       changed: Object.prototype.hasOwnProperty.call(stored, def.key),
-      fromEnv: Boolean((def.env && envNum(def.env) !== undefined) || (def.envBool && envBool(def.envBool) !== undefined)),
+      fromEnv: Boolean(
+        (def.env && envNum(def.env) !== undefined) ||
+          (def.envBool && envBool(def.envBool) !== undefined) ||
+          (def.envStr && envStr(def.envStr) !== undefined),
+      ),
     })),
     updatedAt: meta.updatedAt,
     updatedBy: meta.updatedBy,

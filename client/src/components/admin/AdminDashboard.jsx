@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  fetchWahaStatus,
   fetchWatiUsage,
+  fetchWatiWebhooks,
   fetchWhatsappActivity,
   fetchWhatsappInsights,
   fetchWhatsappMessage,
@@ -9,7 +11,10 @@ import {
   downloadWhatsappExport,
   fetchWhatsappPatients,
   refreshWhatsappStatuses,
+  registerWahaWebhook,
+  registerWatiWebhook,
   retryWhatsappMessage,
+  testWatiWebhook,
 } from '../../api/client';
 import { AlertIcon, CheckIcon, CloseIcon, CopyIcon, RefreshIcon, SearchIcon, WhatsAppIcon } from '../Icons';
 import { track } from '../../utils/audit';
@@ -216,19 +221,27 @@ function Timeline({ message }) {
 }
 
 /** Plain-language meaning of a failure, shown above WATI's own wording. */
-function explainFailure(text) {
+function explainFailure(text, retryEnabled = false) {
   const t = String(text || '');
   if (/not a whatsapp number|not a valid whatsapp|invalid|undeliverable|131026/i.test(t))
-    return 'WhatsApp says this number can\'t receive messages: it may not be on WhatsApp or be mistyped — or the phone may just be off, or its data off. It\'s retried automatically every 6 hours for 3 days; if it keeps failing, check the mobile number in the EMR.';
-  if (/429|usage limit/i.test(t)) return 'WATI\'s API usage limit was reached, so WATI refused the message for now. It is retried automatically every hour until it goes through.';
-  if (/timeout|aborted|network|fetch failed|ECONN|socket|503|502|busy/i.test(t)) return 'WATI or the network was briefly unavailable. This is retried automatically.';
+    return retryEnabled
+      ? 'WhatsApp says this number can\'t receive messages: it may not be on WhatsApp or be mistyped — or the phone may just be off, or its data off. It\'s retried automatically every 6 hours for 3 days; if it keeps failing, check the mobile number in the EMR.'
+      : 'WhatsApp says this number can\'t receive messages: it may not be on WhatsApp or be mistyped — or the phone may just be off. Automatic retries are off; check the mobile number in the EMR or click Retry below.';
+  if (/429|usage limit/i.test(t))
+    return retryEnabled
+      ? 'WATI\'s API usage limit was reached, so WATI refused the message for now. It is retried automatically every hour until it goes through.'
+      : 'WATI\'s API usage limit was reached, so WATI refused the message for now. Automatic retries are off — click Retry below once WATI quota resets.';
+  if (/timeout|aborted|network|fetch failed|ECONN|socket|503|502|busy/i.test(t))
+    return retryEnabled
+      ? 'WATI or the network was briefly unavailable. This is retried automatically.'
+      : 'WATI or the network was briefly unavailable. Automatic retries are off — click Retry below to try again.';
   if (/undeliverable|re-?engage|24 ?hours|blocked/i.test(t)) return 'WhatsApp would not deliver it (the patient may have blocked the business number or be unreachable).';
   if (/template/i.test(t)) return 'WATI rejected the message template. Check the template in the WATI dashboard.';
   if (/no longer available|no patient data/i.test(t)) return 'The report itself is missing, so there is nothing to send.';
   return 'WATI did not accept or deliver this message.';
 }
 
-function MessageDrawer({ id, onClose, onChanged, readOnly = false }) {
+function MessageDrawer({ id, onClose, onChanged, readOnly = false, retryEnabled = false }) {
   const [message, setMessage] = useState(null);
   // Audit log: whose message was opened (once per drawer).
   const opened = useRef(false);
@@ -312,14 +325,16 @@ function MessageDrawer({ id, onClose, onChanged, readOnly = false }) {
             {message.status === 'failed' && (
               <div className="wa-failure" role="alert">
                 <div className="wa-failure-title">Why it failed</div>
-                <p>{explainFailure(message.failedDetail || message.error)}</p>
+                <p>{explainFailure(message.failedDetail || message.error, retryEnabled)}</p>
                 {(message.failedDetail || message.error) && <p className="wa-failure-raw">WATI: {message.failedDetail || message.error}</p>}
                 <p className="wa-failure-retry">
-                  {message.nextRetryAt
+                  {retryEnabled && message.nextRetryAt
                     ? `Retried automatically every 6 hours for 3 days${message.notOnWhatsApp ? ' (in case the "not on WhatsApp" tag is wrong — the phone may just be off)' : ''} — tried ${message.attempts || 1} time${(message.attempts || 1) === 1 ? '' : 's'}, next at ${formatTime(message.nextRetryAt)}.`
                     : (message.attempts || 1) > 1
-                      ? `Tried ${message.attempts} times — no more automatic retries. Press Retry to try again.`
-                      : 'Not retried automatically — fix the cause, then press Retry.'}
+                      ? `Tried ${message.attempts} times — ${retryEnabled ? 'no more automatic retries' : 'automatic retries are off'}. Press Retry to try again.`
+                      : retryEnabled
+                        ? 'Not retried automatically — fix the cause, then press Retry.'
+                        : 'Automatic retries are off — fix the cause, then press Retry.'}
                 </p>
                 {!readOnly && ['lab', 'summary'].includes(message.document) && message.ipNo && (
                   <button type="button" className="btn wa-retry" onClick={retryNow} disabled={retrying}>
@@ -336,10 +351,15 @@ function MessageDrawer({ id, onClose, onChanged, readOnly = false }) {
               {message.dischargeDate && <div><dt>Discharged</dt><dd>{dmy(message.dischargeDate)}</dd></div>}
               {message.department && <div><dt>Department</dt><dd>{message.department}</dd></div>}
               <div><dt>Mode</dt><dd>{message.trigger === 'imported' ? '—' : message.liveMode ? 'Live' : 'Test / manual'}</dd></div>
+              <div>
+                <dt>Provider</dt>
+                <dd>{message.provider === 'waha' ? (message.failoverFrom ? `WAHA (failover from ${message.failoverFrom.toUpperCase()})` : 'WAHA (self-hosted)') : 'WATI'}</dd>
+              </div>
               <div><dt>Template</dt><dd>{message.template || '—'}</dd></div>
-              <div><dt>WATI status</dt><dd>{message.watiStatus || '—'}</dd></div>
+              <div><dt>Status detail</dt><dd>{message.watiStatus || '—'}</dd></div>
               <div><dt>Last checked</dt><dd>{formatTime(message.lastCheckedAt)}</dd></div>
               {message.watiMessageId && <div><dt>WATI message id</dt><dd className="wa-mono">{message.watiMessageId}</dd></div>}
+              {message.wahaMessageId && <div><dt>WAHA message id</dt><dd className="wa-mono">{message.wahaMessageId}</dd></div>}
             </dl>
             {!readOnly && (
             <button type="button" className="btn btn-secondary wa-check" onClick={checkNow} disabled={checking}>
@@ -583,10 +603,22 @@ function CoverageCard({ coverage, liveEnabled, range }) {
 }
 
 const ATTENTION = [
-  { key: 'fixable', filter: 'fixable', icon: 'failed', label: 'Failed to send', hint: 'Retried automatically (every 6 h for 3 days) — or open one and press Retry' },
-  { key: 'nowa', filter: 'nowa', icon: 'nowa', label: 'Not on WhatsApp', hint: 'Retried every 6 h for 3 days in case the phone was off — check the mobile in the EMR' },
-  { key: 'unread24', filter: 'unread24', icon: 'delivered', label: 'Delivered, unread for 24 h+', hint: 'Patient may need a call' },
-  { key: 'stuck6', filter: 'stuck6', icon: 'sent', label: 'One tick for 6 h+', hint: 'Phone off or no internet' },
+  {
+    key: 'fixable',
+    filter: 'fixable',
+    icon: 'failed',
+    label: 'Failed to send',
+    hint: (p) => (p?.enabled ? `Retried automatically (every ${p.hours || 6} h for ${p.days || 3} days) — or open one and press Retry` : 'Automatic retries are off — open one and press Retry'),
+  },
+  {
+    key: 'nowa',
+    filter: 'nowa',
+    icon: 'nowa',
+    label: 'Not on WhatsApp',
+    hint: (p) => (p?.enabled && p?.notOnWhatsApp ? `Retried every ${p.hours || 6} h for ${p.days || 3} days in case the phone was off — check the mobile in the EMR` : 'Automatic retries are off — check the mobile in the EMR'),
+  },
+  { key: 'unread24', filter: 'unread24', icon: 'delivered', label: 'Delivered, unread for 24 h+', hint: () => 'Patient may need a call' },
+  { key: 'stuck6', filter: 'stuck6', icon: 'sent', label: 'One tick for 6 h+', hint: () => 'Phone off or no internet' },
 ];
 const SPECIAL_FILTER_LABEL = {
   fixable: 'Failed — can be fixed',
@@ -594,7 +626,7 @@ const SPECIAL_FILTER_LABEL = {
   stuck6: 'One tick 6 h+',
 };
 
-function AttentionCard({ attention, onShow }) {
+function AttentionCard({ attention, retryPolicy, onShow }) {
   if (!attention) return null;
   const total = ATTENTION.reduce((sum, a) => sum + (attention[a.key] || 0), 0);
   return (
@@ -623,8 +655,8 @@ function AttentionCard({ attention, onShow }) {
               <span className="wa-attention-text">
                 <b>{a.label}</b>
                 <span>
-                  {a.key === 'fixable' && attention.autoRetrying ? `${attention.autoRetrying} retrying automatically · ` : ''}
-                  {a.hint}
+                  {a.key === 'fixable' && retryPolicy?.enabled && attention.autoRetrying ? `${attention.autoRetrying} retrying automatically · ` : ''}
+                  {a.hint(retryPolicy)}
                 </span>
               </span>
               <span className="wa-attention-count">{attention[a.key] || 0}</span>
@@ -669,14 +701,101 @@ function CopyField({ value }) {
   );
 }
 
-function WatiCard({ info, now, readOnly = false }) {
+function WatiCard({ info, retryPolicy, now, readOnly = false, onRefresh }) {
   const [showSetup, setShowSetup] = useState(false);
+  const [showWahaSetup, setShowWahaSetup] = useState(false);
+  const [baseUrlInput, setBaseUrlInput] = useState('');
+  const [phoneInput, setPhoneInput] = useState('');
+  const [busy, setBusy] = useState('');
+  const [hookResult, setHookResult] = useState(null);
+  const [hooksList, setHooksList] = useState(null);
+  const [wahaInfo, setWahaInfo] = useState(null);
+  const [wahaResult, setWahaResult] = useState(null);
+
   if (!info) return null;
-  const { usage, poll, link, webhookPath } = info;
-  const webhookUrl = `${link?.baseUrl || window.location.origin}${webhookPath}`;
+  const { usage, poll, link, webhookPath, wahaWebhookPath, wahaWebhookSecret, waha } = info;
+  const defaultBase = link?.baseUrl || window.location.origin;
+  const effectiveBase = (baseUrlInput || defaultBase).trim().replace(/\/+$/, '');
+  const webhookUrl = webhookPath ? `${effectiveBase}${webhookPath}` : '';
+  const wahaWebhookUrl = wahaWebhookPath ? `${effectiveBase}${wahaWebhookPath}` : '';
   const paused = usage?.pausedUntil || poll?.pausedUntil;
   const hooked = poll?.webhook?.active;
+  const wahaReady = Boolean(waha?.configured);
+  const wahaMode = poll?.waha?.mode || 'failover';
+  const wahaModeLabel = wahaMode === 'waha_only' ? 'WAHA primary' : wahaMode === 'off' ? 'Off' : 'Failover on WATI 429';
+  const retryOn = Boolean(retryPolicy?.enabled);
   const fmt = (n) => Number(n || 0).toLocaleString('en-IN');
+
+  async function runCheckWaha() {
+    setBusy('waha-check');
+    setWahaResult(null);
+    try {
+      const res = await fetchWahaStatus();
+      setWahaInfo(res);
+      setWahaResult({ ok: res.status === 'WORKING', text: `WAHA session "${res.session}": ${res.status}` });
+    } catch (err) {
+      setWahaResult({ ok: false, text: err.message });
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function runRegisterWaha() {
+    setBusy('waha-register');
+    setWahaResult(null);
+    try {
+      const res = await registerWahaWebhook({ baseUrl: effectiveBase });
+      setWahaInfo((prev) => ({ ...(prev || {}), status: res.status, webhooks: res.webhooks }));
+      setWahaResult({ ok: true, text: `WAHA webhook registered (${res.webhookUrl}) — session status: ${res.status}` });
+      onRefresh?.();
+    } catch (err) {
+      setWahaResult({ ok: false, text: err.message });
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function runRegister() {
+    setBusy('register');
+    setHookResult(null);
+    try {
+      const res = await registerWatiWebhook({ baseUrl: effectiveBase, phoneNumber: phoneInput.trim() || undefined });
+      setHookResult({ ok: true, text: `Webhook ${res.action} in WATI (${res.webhookUrl})` });
+      onRefresh?.();
+    } catch (err) {
+      setHookResult({ ok: false, text: err.message });
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function runCheckHooks() {
+    setBusy('check');
+    setHookResult(null);
+    try {
+      const res = await fetchWatiWebhooks();
+      setHooksList(res.webhooks || []);
+      setHookResult({ ok: true, text: `Found ${res.webhooks?.length || 0} webhook(s) configured in WATI.` });
+    } catch (err) {
+      setHookResult({ ok: false, text: err.message });
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function runLocalTest() {
+    setBusy('test');
+    setHookResult(null);
+    try {
+      await testWatiWebhook();
+      setHookResult({ ok: true, text: 'Local webhook endpoint responded OK (no WATI API quota used).' });
+      onRefresh?.();
+    } catch (err) {
+      setHookResult({ ok: false, text: err.message });
+    } finally {
+      setBusy('');
+    }
+  }
 
   return (
     <section className="viz-card wa-wati">
@@ -695,12 +814,14 @@ function WatiCard({ info, now, readOnly = false }) {
               Today {fmt(usage?.today?.total)} ({fmt(usage?.today?.send)} sends · {fmt(usage?.today?.status)}/{fmt(usage?.statusChecksPerDay)} status checks)
             </span>
             <span>
-              Automatic retries today: {fmt(usage?.today?.retry)}/{fmt(usage?.retriesPerDay)}
+              {retryOn || usage?.today?.retry > 0
+                ? `Automatic retries today: ${fmt(usage?.today?.retry)}/${fmt(usage?.retriesPerDay)}${retryOn ? '' : ' (now off)'}`
+                : 'Automatic retries: Off (manual Retry only)'}
             </span>
             <span>This month {fmt(usage?.month?.total)}{usage?.month?.rateLimited ? ` · ${fmt(usage.month.rateLimited)} refused (429)` : ''}</span>
             {paused && (
               <span className="wa-wati-warn">
-                WATI is refusing calls (usage limit). Status checks and automatic retries resume at {formatTime(paused, false)}; failed sends retry by themselves.
+                WATI is refusing calls (usage limit). {retryOn ? `Checks and automatic retries resume at ${formatTime(paused, false)}.` : `Paused until ${formatTime(paused, false)} — automatic retries are off.`}
               </span>
             )}
           </div>
@@ -711,16 +832,22 @@ function WatiCard({ info, now, readOnly = false }) {
           <div>
             <b>Delivered / read updates</b>
             {hooked ? (
-              <span>WATI webhook connected: last event {timeAgo(poll.webhook.lastEventAt, now)}. No status checks needed.</span>
+              <span>WATI webhook connected: last status event {timeAgo(poll.webhook.lastEventAt, now)}. No status checks needed.</span>
+            ) : poll?.webhook?.lastHitAt ? (
+              <span>
+                Webhook endpoint reached {timeAgo(poll.webhook.lastHitAt, now)} ({poll.webhook.lastHitEventType || 'ping'}), waiting for a template status event.
+                {poll?.enabled === false ? ' Scheduled status checks are off.' : ''}
+              </span>
             ) : (
               <span>
-                Webhook not connected, so WATI is asked instead, 3 times per message and at most {fmt(poll?.dailyChecks)} calls a day.
-                {poll?.enabled === false && ' (Scheduled checks are turned off.)'}
+                {poll?.enabled === false
+                  ? 'Webhook not connected yet. Scheduled status checks are off so zero API quota is used for polling.'
+                  : `Webhook not connected, so WATI is asked instead, 3 times per message and at most ${fmt(poll?.dailyChecks)} calls a day.`}
               </span>
             )}
-            {!readOnly && (
+            {!readOnly && webhookPath && (
               <button type="button" className="ai-link" onClick={() => setShowSetup((v) => !v)}>
-                {showSetup ? 'Hide webhook setup' : hooked ? 'Webhook URL' : 'Connect the webhook (free, instant ticks)'}
+                {showSetup ? 'Hide webhook setup' : hooked ? 'Manage / test webhook' : 'Connect the webhook (free, instant ticks)'}
               </button>
             )}
           </div>
@@ -741,12 +868,124 @@ function WatiCard({ info, now, readOnly = false }) {
             )}
           </div>
         </div>
+
+        <div className={`wa-wati-item ${wahaReady && wahaMode !== 'off' ? 'is-ok' : 'is-warn'}`}>
+          <span className="wa-wati-icon">{wahaReady && wahaMode !== 'off' ? <CheckIcon size={16} /> : <AlertIcon size={16} />}</span>
+          <div>
+            <b>WAHA failsaver ({wahaModeLabel})</b>
+            {wahaReady ? (
+              <>
+                <span>
+                  Session <code>{waha.session}</code> · today {fmt(usage?.today?.waha)} · this month {fmt(usage?.month?.waha)} sent via WAHA
+                  {poll?.waha?.sessionStatus ? ` · status ${poll.waha.sessionStatus}` : ''}
+                </span>
+                <span>
+                  {poll?.waha?.webhookActive
+                    ? `WAHA webhook active: last event ${timeAgo(poll.waha.lastEventAt, now)}.`
+                    : 'WAHA webhook waiting for first event.'}
+                </span>
+              </>
+            ) : (
+              <span>Set WAHA_API_KEY in server/.env to enable automatic failover when WATI hits its API limit (429).</span>
+            )}
+            {!readOnly && wahaWebhookPath && (
+              <button type="button" className="ai-link" onClick={() => setShowWahaSetup((v) => !v)}>
+                {showWahaSetup ? 'Hide WAHA setup' : 'WAHA session & webhook'}
+              </button>
+            )}
+          </div>
+        </div>
       </div>
 
-      {showSetup && (
+      {showWahaSetup && wahaWebhookPath && (
         <div className="wa-wati-setup">
+          <div className="wa-wati-form">
+            <label>
+              <span>Public base URL for WAHA webhook</span>
+              <input
+                type="url"
+                value={baseUrlInput || defaultBase}
+                onChange={(e) => setBaseUrlInput(e.target.value)}
+                placeholder="https://reports.example.org"
+              />
+            </label>
+            <label>
+              <span>WAHA server &amp; session</span>
+              <input type="text" readOnly value={`${waha?.baseUrl || ''} (${waha?.session || 'tenant_mapims'})`} />
+            </label>
+          </div>
+          <div className="wa-wati-actions">
+            <button type="button" className="btn btn-secondary" onClick={runCheckWaha} disabled={Boolean(busy)}>
+              {busy === 'waha-check' ? 'Checking…' : 'Check WAHA session'}
+            </button>
+            <button type="button" className="btn btn-primary" onClick={runRegisterWaha} disabled={Boolean(busy)}>
+              {busy === 'waha-register' ? 'Registering…' : 'Register WAHA webhook'}
+            </button>
+          </div>
+          {wahaResult && <div className={`wa-wati-feedback ${wahaResult.ok ? 'is-ok' : 'is-err'}`}>{wahaResult.text}</div>}
+          {wahaInfo?.me?.id && (
+            <p className="wa-wati-note">
+              Connected WhatsApp: <b>{wahaInfo.me.pushName || wahaInfo.me.id}</b> ({wahaInfo.me.id})
+            </p>
+          )}
+          <p className="wa-wati-note">WAHA webhook URL (events: message, message.ack, session.status):</p>
+          <CopyField value={wahaWebhookUrl} />
+          {wahaWebhookSecret && (
+            <p className="wa-wati-note">
+              Header <code>X-Webhook-Secret</code>: <code>{wahaWebhookSecret}</code>
+            </p>
+          )}
+        </div>
+      )}
+
+      {showSetup && webhookPath && (
+        <div className="wa-wati-setup">
+          <div className="wa-wati-form">
+            <label>
+              <span>Public base URL (HTTPS required by WATI)</span>
+              <input
+                type="url"
+                value={baseUrlInput || defaultBase}
+                onChange={(e) => setBaseUrlInput(e.target.value)}
+                placeholder="https://reports.example.org"
+              />
+            </label>
+            <label>
+              <span>WhatsApp Business channel number (only if creating new)</span>
+              <input
+                type="tel"
+                value={phoneInput}
+                onChange={(e) => setPhoneInput(e.target.value)}
+                placeholder="e.g. 919876543210"
+              />
+            </label>
+          </div>
+          <div className="wa-wati-actions">
+            <button type="button" className="btn btn-primary" onClick={runRegister} disabled={Boolean(busy)}>
+              {busy === 'register' ? 'Registering…' : 'Register in WATI (API)'}
+            </button>
+            <button type="button" className="btn btn-secondary" onClick={runCheckHooks} disabled={Boolean(busy)}>
+              {busy === 'check' ? 'Checking…' : 'Check WATI webhooks'}
+            </button>
+            <button type="button" className="btn btn-secondary" onClick={runLocalTest} disabled={Boolean(busy)}>
+              {busy === 'test' ? 'Testing…' : 'Test local endpoint'}
+            </button>
+          </div>
+          {hookResult && <div className={`wa-wati-feedback ${hookResult.ok ? 'is-ok' : 'is-err'}`}>{hookResult.text}</div>}
+          {hooksList && hooksList.length > 0 && (
+            <ul className="wa-wati-hooks">
+              {hooksList.map((h, i) => (
+                <li key={h.id || i}>
+                  <b>{String(h.status || 'Unknown')}</b> · <code>{h.url}</code>
+                  {Array.isArray(h.eventTypes) && h.eventTypes.length > 0 && <span> ({h.eventTypes.join(', ')})</span>}
+                </li>
+              ))}
+            </ul>
+          )}
           <ol>
-            <li>In WATI, open <b>Connectors → Webhooks</b> and click <b>Add Webhook</b>.</li>
+            <li>
+              Or in WATI, open <b>Connectors → Webhooks</b> and click <b>Add Webhook</b> (dashboard setup uses zero API quota even if API limit is reached).
+            </li>
             <li>
               Paste this URL:
               <CopyField value={webhookUrl} />
@@ -754,9 +993,11 @@ function WatiCard({ info, now, readOnly = false }) {
             <li>
               Set status <b>Enabled</b> and tick <b>Template Message Sent</b>, <b>Delivered</b>, <b>Read</b>, <b>Replied</b> and <b>Failed</b>. Save.
             </li>
-            <li>Send any report. This card turns green on the first event, and status checks stop by themselves.</li>
+            <li>Send any report. This card turns green on the first status event.</li>
           </ol>
-          {!webhookUrl.startsWith('https://') && <p className="wa-wati-note">If WATI asks for an https address, set up HTTPS first; the URL above then changes to https.</p>}
+          {!webhookUrl.startsWith('https://') && (
+            <p className="wa-wati-note">WATI requires a public https:// address. Point your domain / reverse proxy / Cloudflare tunnel at this server and set PUBLIC_BASE_URL.</p>
+          )}
           <p className="wa-wati-note">Keep this URL private: anyone who has it can post status updates.</p>
         </div>
       )}
@@ -1221,7 +1462,11 @@ export default function AdminDashboard({ readOnly = false, navRequest, canExport
             label="Failed to send"
             icon={<StatusIcon status="failed" size={15} />}
             value={summary?.failedToSend}
-            sub={`${summary?.retrying ? `${summary.retrying} retrying · ` : ''}every ${summary?.retryPolicy?.hours || 6} h for ${summary?.retryPolicy?.days || 3} days`}
+            sub={
+              summary?.retryPolicy?.enabled
+                ? `${summary?.retrying ? `${summary.retrying} retrying · ` : ''}every ${summary.retryPolicy.hours || 6} h for ${summary.retryPolicy.days || 3} days`
+                : 'Auto-retry off · use Retry in Monitor'
+            }
             tone={summary?.failedToSend ? 'critical' : undefined}
             trend={trendOf(['failed'])}
           />
@@ -1229,16 +1474,20 @@ export default function AdminDashboard({ readOnly = false, navRequest, canExport
             label="Not on WhatsApp"
             icon={<StatusIcon status="nowa" size={15} />}
             value={summary?.notOnWhatsApp?.messages}
-            sub={`${summary?.notOnWhatsApp?.numbers || 0} number${summary?.notOnWhatsApp?.numbers === 1 ? '' : 's'} · retried every ${summary?.retryPolicy?.hours || 6} h for ${summary?.retryPolicy?.days || 3} days`}
+            sub={`${summary?.notOnWhatsApp?.numbers || 0} number${summary?.notOnWhatsApp?.numbers === 1 ? '' : 's'} · ${
+              summary?.retryPolicy?.enabled && summary?.retryPolicy?.notOnWhatsApp
+                ? `retried every ${summary.retryPolicy.hours || 6} h for ${summary.retryPolicy.days || 3} days`
+                : 'auto-retry off'
+            }`}
             tone={summary?.notOnWhatsApp?.messages ? 'critical' : undefined}
             trend={trendOf(['nowa'])}
           />
         </div>
 
         <div className="wa-grid">
-          <WatiCard info={wati} now={now} readOnly={readOnly} />
+          <WatiCard info={wati} retryPolicy={summary?.retryPolicy} now={now} readOnly={readOnly} onRefresh={() => load(true)} />
           <CoverageCard coverage={insights?.coverage} liveEnabled={insights?.liveEnabled} range={range} />
-          <AttentionCard attention={insights?.attention} onShow={showAttention} />
+          <AttentionCard attention={insights?.attention} retryPolicy={summary?.retryPolicy} onShow={showAttention} />
 
           <ChartCard
             className="wa-span-2"
@@ -1641,6 +1890,7 @@ export default function AdminDashboard({ readOnly = false, navRequest, canExport
                         <div className="wa-cell-sub">
                           {m.via ? `via ${VIA_LABEL[m.via] || m.via} · ` : ''}
                           {m.triggeredBy}
+                          {m.provider === 'waha' ? ` · WAHA${m.failoverFrom ? ' failover' : ''}` : ''}
                         </div>
                       </td>
                       <td className="wa-time">{formatTime(m.acceptedAt || m.createdAt)}</td>
@@ -1668,7 +1918,7 @@ export default function AdminDashboard({ readOnly = false, navRequest, canExport
         </section>
       </div>
 
-      {openId && <MessageDrawer id={openId} onClose={() => setOpenId(null)} onChanged={() => load(true)} readOnly={readOnly} />}
+      {openId && <MessageDrawer id={openId} onClose={() => setOpenId(null)} onChanged={() => load(true)} readOnly={readOnly} retryEnabled={Boolean(summary?.retryPolicy?.enabled)} />}
     </div>
   );
 }

@@ -36,6 +36,14 @@ export const config = {
     accessToken: process.env.WATI_ACCESS_TOKEN,
     templateId: process.env.WATI_TEMPLATE_ID || 'investigation',
   },
+  waha: {
+    // Self-hosted WAHA failover (WhatsApp-API-Developer-Guide.pdf).
+    // Uses X-Api-Key header (never Authorization: Bearer).
+    baseUrl: String(process.env.WAHA_BASE_URL || 'http://179.67.196.81:2007').trim().replace(/\/+$/, ''),
+    apiKey: String(process.env.WAHA_API_KEY || '').trim(),
+    session: String(process.env.WAHA_SESSION || 'tenant_mapims').trim(),
+    webhookSecret: String(process.env.WAHA_WEBHOOK_SECRET || '').trim(),
+  },
   gemini: {
     apiKey: process.env.GEMINI_API_KEY,
     endpoint: process.env.GEMINI_API_ENDPOINT || 'https://generativelanguage.googleapis.com/v1beta',

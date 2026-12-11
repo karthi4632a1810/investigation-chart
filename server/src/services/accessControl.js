@@ -88,6 +88,8 @@ const RULES = [
   ['POST', /^\/api\/lab-results\/share$/, anyOf(screen('labFinder', 'write'), all(ai('act'), screen('labFinder', 'read')))],
 
   ['GET', /^\/api\/admin\/whatsapp\/export$/, all(downloads, screen('monitor', 'read'))],
+  ['GET', /^\/api\/admin\/whatsapp\/webhook$/, screen('monitor', 'write')],
+  ['GET', /^\/api\/admin\/whatsapp\/waha-status$/, screen('monitor', 'write')],
   ['GET', /^\/api\/admin\/whatsapp\//, screen('monitor', 'read')],
   ['POST', /^\/api\/admin\/whatsapp\//, screen('monitor', 'write')],
   ['GET', /^\/api\/whatsapp\/not-on-whatsapp$/, screen('reports', 'read')],

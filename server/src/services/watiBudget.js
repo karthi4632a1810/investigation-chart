@@ -66,6 +66,12 @@ export async function retryCallsLeftToday() {
   return Math.max(0, retryCallsPerDay() - (today?.retry || 0));
 }
 
+/** One failover send sent via self-hosted WAHA (does not count toward WATI's monthly quota). */
+export async function countWahaSend() {
+  const c = await getMongoCollection(COLLECTION);
+  const now = new Date();
+  await c.updateOne({ _id: istDay() }, { $inc: { waha: 1 }, $set: { updatedAt: now, lastWahaAt: now } }, { upsert: true });
+}
 /** One automatic re-send attempted (the send itself is counted as a send too). */
 export async function countRetry() {
   await (await getMongoCollection(COLLECTION)).updateOne({ _id: istDay() }, { $inc: { retry: 1 } }, { upsert: true });
@@ -89,15 +95,17 @@ export async function watiUsage() {
         send: acc.send + (r.send || 0),
         status: acc.status + (r.status || 0),
         other: acc.other + (r.other || 0),
+        waha: acc.waha + (r.waha || 0),
         rateLimited: acc.rateLimited + (r.rateLimited || 0),
       }),
-      { retry: 0, send: 0, status: 0, other: 0, rateLimited: 0 },
+      { retry: 0, send: 0, status: 0, other: 0, waha: 0, rateLimited: 0 },
     );
   const withTotal = (s) => ({ ...s, total: s.send + s.status + s.other });
   const latest = (key) => rows.map((r) => r[key]).filter(Boolean).sort((a, b) => b - a)[0] || null;
   return {
     lastOkAt: latest('lastOkAt'),
     lastRefusedAt: latest('lastRefusedAt'),
+    lastWahaAt: latest('lastWahaAt'),
     today: withTotal(sum(rows.filter((r) => r._id === day))),
     month: withTotal(sum(rows)),
     statusChecksPerDay: statusChecksPerDay(),

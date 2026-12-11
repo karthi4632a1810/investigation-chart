@@ -275,6 +275,132 @@ export async function generateReportsZip({ patient, labBuffer, summaryBuffer }) 
   return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
 }
 
+export function renderReportsFormHtml(baseUrl) {
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Patient Reports Portal · Investigation Chart & Discharge Summary</title>
+  <style>
+    :root {
+      --primary: #0b2956;
+      --primary-hover: #163e7a;
+      --accent: #2563eb;
+      --bg: #f8fafc;
+      --card-bg: #ffffff;
+      --text: #0f172a;
+      --muted: #64748b;
+      --border: #e2e8f0;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+    body { background: var(--bg); color: var(--text); padding: 40px 20px; line-height: 1.5; }
+    .container { max-width: 680px; margin: 0 auto; }
+    .header { text-align: center; margin-bottom: 28px; }
+    .header h1 { font-size: 24px; color: var(--primary); font-weight: 700; margin-bottom: 6px; }
+    .header p { color: var(--muted); font-size: 14px; }
+    .card { background: var(--card-bg); border: 1px solid var(--border); border-radius: 12px; padding: 28px; box-shadow: 0 4px 16px rgba(0,0,0,0.04); margin-bottom: 24px; }
+    .form-group { margin-bottom: 18px; }
+    .label { display: block; font-size: 13px; font-weight: 600; color: #334155; margin-bottom: 6px; }
+    .hint { font-size: 12px; color: var(--muted); margin-top: 4px; }
+    .input-row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    input[type="text"], input[type="date"], select {
+      width: 100%; padding: 10px 14px; border: 1px solid var(--border); border-radius: 8px; font-size: 14px; background: #fff; color: var(--text);
+    }
+    input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(37,99,235,0.15); }
+    .options-box { background: #f1f5f9; border-radius: 8px; padding: 16px; margin: 20px 0; border: 1px solid #e2e8f0; }
+    .checkbox-group { display: flex; flex-wrap: wrap; gap: 20px; }
+    .checkbox-label { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 500; cursor: pointer; user-select: none; }
+    .checkbox-label input { width: 17px; height: 17px; cursor: pointer; accent-color: var(--primary); }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; width: 100%;
+      background: var(--primary); color: #fff; font-size: 15px; font-weight: 600;
+      padding: 13px 20px; border-radius: 8px; border: none; cursor: pointer; transition: background 0.15s ease;
+    }
+    .btn:hover { background: var(--primary-hover); }
+    .code-card { background: #0f172a; color: #e2e8f0; border-radius: 10px; padding: 18px; font-family: monospace; font-size: 13px; overflow-x: auto; margin-top: 12px; }
+    .code-card .comment { color: #94a3b8; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: 11px; font-weight: 700; background: #e0f2fe; color: #0369a1; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <div style="font-size:32px; margin-bottom:8px;">📄</div>
+      <h1>Patient Reports Portal</h1>
+      <p>Fetch Lab Investigation Chart and/or Discharge Summary Report PDF</p>
+    </div>
+
+    <div class="card">
+      <form action="/api/reports" method="GET" target="_blank">
+        <div class="input-row form-group">
+          <div>
+            <label class="label" for="uhid">UHID / Register Number</label>
+            <input type="text" id="uhid" name="uhid" placeholder="e.g. 6213746" autocomplete="off" />
+            <div class="hint">Patient UHID or registration ID</div>
+          </div>
+          <div>
+            <label class="label" for="ipnumber">IP Number</label>
+            <input type="text" id="ipnumber" name="ipnumber" placeholder="e.g. IP07034897" autocomplete="off" />
+            <div class="hint">Inpatient admission number</div>
+          </div>
+        </div>
+
+        <div class="input-row form-group">
+          <div>
+            <label class="label" for="fromDate">From Date (Optional)</label>
+            <input type="date" id="fromDate" name="fromDate" />
+          </div>
+          <div>
+            <label class="label" for="toDate">To Date (Optional)</label>
+            <input type="date" id="toDate" name="toDate" />
+          </div>
+        </div>
+
+        <div class="options-box">
+          <div class="label" style="margin-bottom:10px;">Select Reports to Include:</div>
+          <div class="checkbox-group">
+            <label class="checkbox-label">
+              <input type="checkbox" name="lab" value="true" checked />
+              <span>🧪 Lab Investigation Chart</span>
+            </label>
+            <label class="checkbox-label">
+              <input type="checkbox" name="summary" value="true" checked />
+              <span>📋 Discharge Summary</span>
+            </label>
+          </div>
+
+          <div style="margin-top:16px; border-top:1px solid #cbd5e1; padding-top:14px;" class="checkbox-group">
+            <label class="checkbox-label">
+              <input type="checkbox" name="download" value="true" />
+              <span>⚡ Direct Download (PDF if single, ZIP if both)</span>
+            </label>
+          </div>
+        </div>
+
+        <button type="submit" class="btn">Fetch Patient Reports ➔</button>
+      </form>
+    </div>
+
+    <div class="card">
+      <h3 style="font-size:15px; font-weight:700; color:var(--primary); margin-bottom:8px;">REST API Integration</h3>
+      <p style="font-size:13px; color:var(--muted); margin-bottom:12px;">This endpoint is publicly accessible from anywhere without a session cookie (CORS enabled):</p>
+      <div class="code-card">
+<span class="comment"># Fetch JSON with patient details & download links:</span>
+curl "${baseUrl}/api/reports?uhid=6213746&lab=true&summary=true"
+
+<span class="comment"># Download direct ZIP containing both PDFs:</span>
+curl -OJ "${baseUrl}/api/reports?uhid=6213746&lab=true&summary=true&download=true"
+
+<span class="comment"># Download Lab PDF only:</span>
+curl -OJ "${baseUrl}/api/reports?ipnumber=IP07034897&lab=true&summary=false&download=true"
+      </div>
+    </div>
+  </div>
+</body>
+</html>`;
+}
+
 export async function handleReportsApi(req, res) {
   try {
     const params = req.method === 'POST' ? { ...req.query, ...req.body } : req.query;
@@ -285,6 +411,16 @@ export async function handleReportsApi(req, res) {
     const toDate = String(params.toDate || params.to || params.to_date || '').trim();
 
     if (!uhid && !ipnumber) {
+      const isBrowserHtml = Boolean(
+        req.headers.accept &&
+        req.headers.accept.includes('text/html') &&
+        !req.headers.accept.includes('application/json')
+      );
+
+      if (isBrowserHtml && req.method === 'GET') {
+        return res.type('html').send(renderReportsFormHtml(getBaseUrl(req)));
+      }
+
       return res.status(400).json({
         ok: false,
         error: "Missing patient identifier. Please provide 'uhid' (or 'regNo') or 'ipnumber' (or 'ipNo').",
