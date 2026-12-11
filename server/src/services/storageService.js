@@ -48,6 +48,12 @@ const presignClient = new Client({
 });
 
 let bucketReady = null;
+let testGetPdfStream = null;
+
+/** Test hook to stub MinIO PDF streaming without a running MinIO server. */
+export function setPdfStreamGetterForTest(fn) {
+  testGetPdfStream = fn || null;
+}
 
 export function reportObjectKey(date, regNo) {
   return `${date}/${regNo}.pdf`;
@@ -102,6 +108,7 @@ export async function getPdfPresignedUrl(objectKey, expirySeconds = 300) {
 
 /** The PDF bytes as a stream (for /api/public/doc links), or null if it's gone. */
 export async function getPdfStream(objectKey) {
+  if (testGetPdfStream) return testGetPdfStream(objectKey);
   await ensureBucket();
   try {
     const stat = await minioClient.statObject(BUCKET, objectKey);

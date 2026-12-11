@@ -20,6 +20,7 @@ import { config } from '../config.js';
 import { getMongoCollection } from './mongo.js';
 import { countWatiCall, noteWatiOk, noteWatiRateLimited, statusChecksLeftToday, statusChecksPerDay, watiPausedUntil } from './watiBudget.js';
 import { setting } from './appSettingsService.js';
+import { extractWahaMessageId, setWahaSessionState } from './wahaService.js';
 
 const COLLECTION = 'whatsapp_messages';
 const POLL_INTERVAL_MS = 60 * 1000;
@@ -51,6 +52,7 @@ async function collection() {
     c.createIndex({ createdAt: -1 }),
     c.createIndex({ status: 1, createdAt: -1 }),
     c.createIndex({ watiMessageId: 1 }, { sparse: true }),
+    c.createIndex({ wahaMessageId: 1 }, { sparse: true }),
     c.createIndex({ reportDate: 1, regNo: 1 }),
   ]).catch(() => { });
   await indexesReady;
@@ -84,9 +86,6 @@ export async function logSendStart(entry) {
     // The template's "Dear …" name when it isn't the patient's (test messages).
     recipientName: entry.recipientName || null,
     department: entry.department || '',
-    doctor: entry.doctor || '',
-    visitType: entry.visitType || '',
-    patientType: entry.patientType || '',
     toNumber: digitsOnly(entry.toNumber),
     liveMode: Boolean(entry.liveMode),
     // Staff changed the number in the confirm popup before sending.
@@ -156,28 +155,55 @@ export async function logSendResult(id, { ok, error, response }) {
   const c = await collection();
   const _id = new ObjectId(id);
   if (ok) {
-    const ids = [response?.local_message_id, response?.localMessageId, response?.id, response?.model?.ids]
+    const isWaha = response?.provider === 'waha';
+    const wahaId = isWaha ? extractWahaMessageId(response) || response?.wahaMessageId || null : null;
+    const ids = [
+      response?.local_message_id,
+      response?.localMessageId,
+      response?.id,
+      response?.messageId,
+      wahaId,
+      response?.model?.ids,
+      Array.isArray(response?.receivers) ? response.receivers.map((r) => r?.localMessageId) : null,
+    ]
       .flat()
       .filter((v) => typeof v === 'string' && v);
-    const accepted = {
-      validWhatsAppNumber: response?.validWhatsAppNumber ?? null,
+    const metaFields = {
+      provider: isWaha ? 'waha' : 'wati',
+      validWhatsAppNumber: response?.validWhatsAppNumber ?? response?.receivers?.[0]?.isValidWhatsAppNumber ?? null,
+      ...(isWaha
+        ? {
+            wahaMessageId: wahaId,
+            wahaSession: response?.wahaSession || null,
+            wahaChatId: response?.wahaChatId || null,
+            failoverReason: response?.failoverReason || null,
+          }
+        : {}),
+      ...(ids.length ? { watiSendIds: ids } : {}),
+    };
+    const clearFailureFields = {
       nextRetryAt: null,
       error: null,
       failedAt: null,
       failedDetail: null,
       notOnWhatsApp: false,
       rateLimited: false,
-      ...(ids.length ? { watiSendIds: ids } : {}),
     };
+    const acceptedNote = isWaha
+      ? `Sent via WAHA failsafe${response?.failoverReason ? ` (${String(response.failoverReason).slice(0, 120)})` : ''}`
+      : 'Accepted by WATI';
     // A webhook can get here first and move the record past "sent" — don't undo it.
     const moved = await c.updateOne(
       { _id, status: 'pending' },
       {
-        $set: { status: 'sent', acceptedAt: now, ...accepted },
-        $push: { history: { status: 'sent', at: now, source: 'app', note: 'Accepted by WATI' } },
+        $set: { status: 'sent', acceptedAt: now, ...metaFields, ...clearFailureFields },
+        $push: { history: { status: 'sent', at: now, source: isWaha ? 'waha' : 'app', note: acceptedNote } },
       },
     );
-    if (!moved.matchedCount) await c.updateOne({ _id }, { $set: accepted });
+    if (!moved.matchedCount) {
+      await c.updateOne({ _id, status: { $ne: 'failed' } }, { $set: { ...metaFields, ...clearFailureFields } });
+      await c.updateOne({ _id, status: 'failed' }, { $set: metaFields });
+    }
     return;
   }
   const doc = await c.findOne({ _id }, { projection: { document: 1, regNo: 1, reportDate: 1, attempts: 1, createdAt: 1 } });
@@ -218,6 +244,9 @@ export async function logRetryStart(id, { auto = false, triggeredBy, toNumber } 
         nextRetryAt: null,
         watiMessageId: null,
         watiStatus: null,
+        wahaMessageId: null,
+        wahaStatus: null,
+        provider: null,
         whatsappMessageId: null,
         watiLocalMessageId: null,
         watiSendIds: null,
@@ -314,7 +343,7 @@ function matchWatiItem(doc, items, claimed) {
     if (claimed.has(item.id)) continue;
     const created = new Date(item.created).getTime();
     const delta = created - sentAt;
-    if (delta < -120_000 || delta > 10 * 60_000) continue;
+    if (delta < -120_000 || delta > 15 * 60_000) continue;
     const text = String(item.finalText ?? item.text ?? '');
     if (expectsLabelLine && text && !text.includes(`Attached: ${label}`)) continue;
     if (firstName && text && !text.toUpperCase().includes(firstName.toUpperCase())) continue;
@@ -328,6 +357,7 @@ let lastPoll = { at: null, checked: 0, updated: 0, error: null, skipped: null };
 let lastForcedAt = 0;
 let lastWebhookAt = null;
 let webhookEventsSinceStart = 0;
+let totalWebhookEvents = 0;
 
 const webhookActive = () => Boolean(lastWebhookAt && Date.now() - lastWebhookAt.getTime() < WEBHOOK_ACTIVE_MS);
 
@@ -339,7 +369,12 @@ export function getPollState() {
     schedule: CHECK_AFTER_MIN,
     dailyChecks: statusChecksPerDay(),
     pausedUntil: watiPausedUntil(),
-    webhook: { active: webhookActive(), lastEventAt: lastWebhookAt, eventsSinceStart: webhookEventsSinceStart },
+    webhook: {
+      active: webhookActive(),
+      lastEventAt: lastWebhookAt,
+      eventsSinceStart: webhookEventsSinceStart,
+      totalEvents: totalWebhookEvents,
+    },
   };
 }
 
@@ -383,7 +418,7 @@ export async function pollWhatsAppStatuses({ force = false } = {}) {
     const c = await collection();
     const now = new Date();
     const since = new Date(now.getTime() - POLL_WINDOW_DAYS * 86400_000);
-    const open = { createdAt: { $gte: since }, status: { $in: ['sent', 'delivered'] } };
+    const open = { createdAt: { $gte: since }, status: { $in: ['sent', 'delivered'] }, provider: { $ne: 'waha' } };
     const due = force ? open : { ...open, $or: [{ nextCheckAt: { $exists: false } }, { nextCheckAt: { $lte: now } }] };
     const docs = await c.find(due).sort({ nextCheckAt: 1, createdAt: 1 }).limit(200).toArray();
     const byNumber = new Map();
@@ -456,6 +491,7 @@ export function messageState(doc) {
   if (!doc) return null;
   return {
     id: String(doc._id),
+    provider: doc.provider || 'wati',
     status: doc.status,
     notOnWhatsApp: Boolean(doc.notOnWhatsApp),
     error: doc.status === 'failed' ? doc.failedDetail || doc.error || null : null,
@@ -478,7 +514,7 @@ export async function checkMessageStatus(id, { ask = true } = {}) {
   const c = await collection();
   const doc = await c.findOne({ _id: new ObjectId(id) });
   if (!doc) return null;
-  const open = ['sent', 'delivered'].includes(doc.status);
+  const open = ['sent', 'delivered'].includes(doc.status) && doc.provider !== 'waha';
   const recent = Date.now() - (lastSingleCheck.get(id) || 0) < 30_000;
   if (ask && open && !recent && !watiPausedUntil() && config.wati.endpoint && config.wati.accessToken) {
     lastSingleCheck.set(id, Date.now());
@@ -509,13 +545,21 @@ export async function checkMessageStatus(id, { ask = true } = {}) {
 
 const WEBHOOK_FLAG = { _id: 'wati_webhook_last_event' };
 
-/** eventType → our status. "Replied" means they opened it, so it counts as read. */
-function webhookStatus(eventType) {
-  const t = String(eventType || '');
-  if (/^templateMessageSent/i.test(t)) return 'sent';
+/** eventType / statusString → our status. "Replied" means they opened it, so it counts as read. */
+export function webhookStatus(eventOrType) {
+  const event = typeof eventOrType === 'object' && eventOrType !== null ? eventOrType : { eventType: eventOrType };
+  const t = String(event.eventType || '').trim();
+  const s = String(event.statusString || '').trim();
+  // Incoming customer chat messages / non-delivery events are not outbound message statuses.
+  if (/^(message|chatbotTriggered|ctaUrlClicked|templateReviewed|templateQualityUpdated)$/i.test(t)) return null;
+  if (/^templateMessageFailed/i.test(t) || /^sentMessageFAILED/i.test(t)) return 'failed';
+  if (/failed/i.test(t) || /^failed$/i.test(s)) return 'failed';
   if (/^sentMessageDELIVERED/i.test(t)) return 'delivered';
   if (/^sentMessage(READ|REPLIED)/i.test(t)) return 'read';
-  if (/^templateMessageFailed/i.test(t) || /failed/i.test(t)) return 'failed';
+  if (/^(templateMessageSent|sessionMessageSent)/i.test(t)) return 'sent';
+  if (!t && (event.whatsappMessageId || event.localMessageId)) {
+    return WATI_STATUS[s.toUpperCase()] || null;
+  }
   return null;
 }
 
@@ -528,6 +572,13 @@ function webhookTime(event) {
   return Number.isFinite(ts) && ts > 0 ? new Date(ts * (ts < 1e12 ? 1000 : 1)) : new Date();
 }
 
+function normalizeWebhookEvent(raw) {
+  if (!raw || typeof raw !== 'object') return {};
+  if (!raw.eventType && raw.data && typeof raw.data === 'object') return raw.data;
+  if (!raw.eventType && raw.event && typeof raw.event === 'object') return raw.event;
+  return raw;
+}
+
 /**
  * One WATI webhook event (Connectors → Webhooks in WATI). "Template Message
  * Sent" carries the number and text, so it's matched to our record like a
@@ -535,19 +586,29 @@ function webhookTime(event) {
  * Failed then carry. Events for messages we didn't send (the EMR's own
  * templates on the same account) are ignored.
  */
-export async function handleWatiWebhook(event) {
-  const status = webhookStatus(event?.eventType);
+export async function handleWatiWebhook(rawEvent) {
+  const event = normalizeWebhookEvent(rawEvent);
+  const status = webhookStatus(event);
   if (!status) return { matched: false, reason: 'not a message status event' };
   // Only status events count as "webhook connected" — that's what lets the
   // status checks stop (a webhook for incoming messages alone wouldn't do).
   lastWebhookAt = new Date();
   webhookEventsSinceStart += 1;
+  totalWebhookEvents += 1;
   getMongoCollection('app_flags')
-    .then((f) => f.updateOne(WEBHOOK_FLAG, { $set: { at: lastWebhookAt, eventType: String(event?.eventType || '') } }, { upsert: true }))
+    .then((f) =>
+      f.updateOne(
+        WEBHOOK_FLAG,
+        { $set: { at: lastWebhookAt, eventType: String(event?.eventType || '') }, $inc: { eventsCount: 1 } },
+        { upsert: true },
+      ),
+    )
     .catch(() => { });
 
   const c = await collection();
-  const ids = [event.whatsappMessageId, event.localMessageId, event.id].filter((v) => typeof v === 'string' && v);
+  const ids = [event.whatsappMessageId, event.localMessageId, event.local_message_id, event.id, event.messageId].filter(
+    (v) => typeof v === 'string' && v,
+  );
   let doc = ids.length
     ? await c.findOne({
       $or: [{ whatsappMessageId: { $in: ids } }, { watiLocalMessageId: { $in: ids } }, { watiMessageId: { $in: ids } }, { watiSendIds: { $in: ids } }],
@@ -555,28 +616,32 @@ export async function handleWatiWebhook(event) {
     : null;
 
   const at = webhookTime(event);
-  if (!doc && event.waId) {
-    const number = digitsOnly(event.waId);
-    const candidates = await c
-      .find({
-        toNumber: number.length === 10 ? `91${number}` : number,
-        whatsappMessageId: null,
-        status: { $in: ['pending', 'sent'] },
-        createdAt: { $gte: new Date(at.getTime() - 15 * 60_000), $lte: new Date(at.getTime() + 2 * 60_000) },
-      })
-      .sort({ createdAt: 1 })
-      .toArray();
-    const item = { id: ids[0] || 'webhook', created: at, finalText: event.text ?? '' };
-    doc = candidates.find((d) => matchWatiItem(d, [item], new Set())) || null;
+  const rawPhone = event.waId || event.whatsappNumber || event.phone || event.to;
+  if (!doc && rawPhone) {
+    const number = digitsOnly(rawPhone);
+    if (number.length >= 10) {
+      const candidates = await c
+        .find({
+          toNumber: number.length === 10 ? `91${number}` : number,
+          whatsappMessageId: null,
+          status: { $in: ['pending', 'sent', 'delivered'] },
+          createdAt: { $gte: new Date(at.getTime() - 15 * 60_000), $lte: new Date(at.getTime() + 2 * 60_000) },
+        })
+        .sort({ createdAt: 1 })
+        .toArray();
+      const item = { id: ids[0] || 'webhook', created: at, finalText: event.text ?? '' };
+      doc = candidates.find((d) => matchWatiItem(d, [item], new Set())) || null;
+    }
   }
   if (!doc) return { matched: false, reason: 'no matching message' };
 
+  const localId = event.localMessageId || event.local_message_id;
   const extra = {
     watiStatus: event.statusString || null,
     lastWebhookAt: new Date(),
     ...(event.whatsappMessageId ? { whatsappMessageId: event.whatsappMessageId } : {}),
-    ...(event.localMessageId ? { watiLocalMessageId: event.localMessageId } : {}),
-    ...(status === 'sent' && event.id && !doc.watiMessageId ? { watiMessageId: event.id } : {}),
+    ...(localId ? { watiLocalMessageId: localId } : {}),
+    ...(event.id && !doc.watiMessageId ? { watiMessageId: event.id } : {}),
   };
   if (status === 'read' || status === 'failed') extra.nextCheckAt = null;
   if (status === 'failed') {
@@ -596,12 +661,94 @@ export async function handleWatiWebhook(event) {
   return { matched: true, id: String(doc._id), status, changed };
 }
 
+// ---- WAHA webhooks (message.ack, session.status, message) -------------------
+
+let lastWahaWebhookAt = null;
+let wahaWebhookEventsSinceStart = 0;
+
+function wahaAckToStatus(payload = {}) {
+  const ack = payload.ack;
+  const name = String(payload.ackName || '').toUpperCase();
+  if (ack === -1 || name === 'ERROR' || name === 'FAILED') return 'failed';
+  if (ack === 3 || ack === 4 || name === 'READ' || name === 'PLAYED') return 'read';
+  if (ack === 2 || name === 'DEVICE' || name === 'DELIVERED') return 'delivered';
+  if (ack === 1 || name === 'SERVER' || name === 'SENT') return 'sent';
+  return null;
+}
+
+/**
+ * Handles WAHA session webhooks configured via Guide section 7:
+ *  - message.ack: delivery / read ticks (SERVER=1, DEVICE=2, READ=3, PLAYED=4)
+ *  - session.status: live session health (WORKING, FAILED, SCAN_QR_CODE, STOPPED)
+ *  - message / message.any: tracked as webhook activity
+ */
+export async function handleWahaWebhook(rawEvent = {}) {
+  const event = String(rawEvent?.event || '').trim();
+  const payload = rawEvent?.payload || {};
+  lastWahaWebhookAt = new Date();
+  wahaWebhookEventsSinceStart += 1;
+
+  if (event === 'session.status') {
+    const state = String(payload?.status || '').trim() || 'UNKNOWN';
+    setWahaSessionState(state, { session: rawEvent?.session || undefined, error: state === 'WORKING' ? null : `Session is ${state}` });
+    if (state !== 'WORKING') console.warn(`[waha] session status changed to ${state}`);
+    return { ok: true, event, status: state, matched: false };
+  }
+
+  if (event === 'message.ack') {
+    const status = wahaAckToStatus(payload);
+    if (!status) return { ok: true, event, matched: false, reason: 'unmapped ack' };
+    const msgId = extractWahaMessageId(payload) || (typeof payload.id === 'string' ? payload.id : null);
+    if (!msgId) return { ok: true, event, matched: false, reason: 'missing message id' };
+    const c = await collection();
+    const doc = await c.findOne({ $or: [{ wahaMessageId: msgId }, { watiSendIds: msgId }] });
+    if (!doc) return { ok: true, event, matched: false, reason: 'no matching message' };
+
+    const ts = Number(payload.timestamp);
+    const at = Number.isFinite(ts) && ts > 0 ? new Date(ts * (ts < 1e12 ? 1000 : 1)) : new Date();
+    const extra = {
+      wahaStatus: payload.ackName || String(payload.ack ?? status),
+      lastWebhookAt: new Date(),
+    };
+    if (status === 'failed') {
+      extra.error = 'WAHA reported message delivery failure';
+      extra.failedDetail = extra.error;
+      extra.nextRetryAt = null;
+      extra.autoRetry = false;
+    }
+    const changed = await applyStatus(c, doc, status, {
+      at,
+      source: 'waha-webhook',
+      note: `WAHA ack: ${extra.wahaStatus}`,
+      extra,
+    });
+    return { ok: true, event, matched: true, id: String(doc._id), status, changed };
+  }
+
+  return { ok: true, event: event || 'unknown', matched: false };
+}
+
+export function getWahaWebhookState() {
+  return { lastEventAt: lastWahaWebhookAt, eventsSinceStart: wahaWebhookEventsSinceStart };
+}
+
+/** Clears queued automatic retries when the retry system is turned off. */
+export async function clearPendingRetries() {
+  const c = await collection();
+  const { modifiedCount } = await c.updateMany(
+    { status: 'failed', nextRetryAt: { $ne: null } },
+    { $set: { nextRetryAt: null, autoRetry: false } },
+  );
+  return modifiedCount || 0;
+}
+
 /**
  * Reports WATI refused only because of its usage limit in the last 2 days go
  * back in the retry queue (at startup — e.g. sends that failed before automatic
- * retries existed). Anything that failed for another reason is left alone.
+ * retries existed). Skipped whenever automatic retries are turned off.
  */
 export async function requeueRateLimitedSends() {
+  if (!setting('retry.enabled')) return 0;
   const c = await collection();
   const docs = await c
     .find(
@@ -627,6 +774,7 @@ export async function requeueRateLimitedSends() {
 async function loadWebhookState() {
   const flag = await (await getMongoCollection('app_flags')).findOne(WEBHOOK_FLAG).catch(() => null);
   if (flag?.at) lastWebhookAt = new Date(flag.at);
+  if (typeof flag?.eventsCount === 'number') totalWebhookEvents = flag.eventsCount;
 }
 
 // ---- One-time import of messages sent before logging existed ---------------
@@ -640,6 +788,7 @@ const IMPORT_FLAG = { _id: 'whatsapp_history_imported' };
  */
 export async function importWatiHistory(numbers) {
   if (!config.wati.endpoint || !config.wati.accessToken) return 0;
+  if (!pollEnabled() && statusChecksPerDay() <= 0) return 0;
   const flags = await getMongoCollection('app_flags');
   if (await flags.findOne(IMPORT_FLAG)) return 0;
   const c = await collection();
@@ -808,95 +957,25 @@ function buildFilter(q = {}) {
   }
   if (['lab', 'lab_results', 'other'].includes(q.document)) filter.document = q.document;
   if (['auto', 'manual', 'share', 'imported'].includes(q.trigger)) filter.trigger = q.trigger;
-  if (q.liveMode === 'live' || q.liveMode === 'true') {
-    filter.liveMode = true;
-  } else if (q.liveMode === 'test' || q.liveMode === 'false') {
-    filter.liveMode = { $ne: true };
-  }
-  const reg = String(q.regNo || q.uhid || '').trim();
-  if (reg) {
-    const rx = { $regex: escapeRegex(reg), $options: 'i' };
-    and.push({ $or: [{ regNo: rx }, { uhid: rx }] });
-  }
-  const pName = String(q.patientName || q.name || '').trim();
-  if (pName) {
-    and.push({ patientName: { $regex: escapeRegex(pName), $options: 'i' } });
-  }
-  const mob = String(q.mobile || q.phone || q.toNumber || '').replace(/\D/g, '').trim();
-  if (mob) {
-    and.push({ toNumber: { $regex: escapeRegex(mob) } });
-  }
-  const dept = String(q.department || '').trim();
-  if (dept) {
-    and.push({ department: { $regex: escapeRegex(dept), $options: 'i' } });
-  }
-  const tb = String(q.triggeredBy || '').trim();
-  if (tb) {
-    and.push({ triggeredBy: { $regex: escapeRegex(tb), $options: 'i' } });
-  }
   const search = String(q.q || '').trim().slice(0, 60);
   if (search) {
     const rx = { $regex: escapeRegex(search), $options: 'i' };
-    and.push({
-      $or: [
-        { patientName: rx },
-        { regNo: rx },
-        { uhid: rx },
-        { department: rx },
-        { doctor: rx },
-        { toNumber: { $regex: escapeRegex(search.replace(/\D/g, '') || search) } },
-        { triggeredBy: rx },
-      ],
-    });
+    and.push({ $or: [{ patientName: rx }, { regNo: rx }, { uhid: rx }, { toNumber: { $regex: escapeRegex(search.replace(/\D/g, '') || search) } }, { triggeredBy: rx }] });
   }
   if (and.length) filter.$and = and;
   return filter;
 }
 
 /**
- * buildFilter, plus — for "Report date" with a time window, or clinical filters
- * (doctor, visitType, patientType) — looks up matching OP patients.
+ * buildFilter, plus — for "Report date" with a time window — only the
+ * OP patients whose visit time falls inside it.
  */
 async function resolveFilter(q = {}) {
   const filter = buildFilter(q);
-  const and = filter.$and ? [...filter.$and] : [];
-  delete filter.$and;
-
   const win = timeWindow(q);
-  let timeWinRegs = null;
   if (win && isReportBasis(q.basis) && DATE_RE.test(q.from || '') && DATE_RE.test(q.to || '')) {
-    timeWinRegs = (await visitsInWindow(q.from, q.to, win)).map((r) => r.regNo);
+    filter.regNo = { $in: (await visitsInWindow(q.from, q.to, win)).map((r) => r.regNo) };
   }
-
-  const hasDoc = Boolean(String(q.doctor || '').trim());
-  const hasVisitType = Boolean(String(q.visitType || '').trim());
-  const hasPatientType = Boolean(String(q.patientType || '').trim());
-
-  if (hasDoc || hasVisitType || hasPatientType || timeWinRegs !== null) {
-    const opQuery = {};
-    if (DATE_RE.test(q.from || '') && DATE_RE.test(q.to || '')) {
-      opQuery.date = { $gte: q.from, $lte: q.to };
-    } else if (DATE_RE.test(q.from || '')) {
-      opQuery.date = { $gte: q.from };
-    } else if (DATE_RE.test(q.to || '')) {
-      opQuery.date = { $lte: q.to };
-    }
-    if (hasDoc) opQuery.doctor = { $regex: escapeRegex(String(q.doctor).trim()), $options: 'i' };
-    if (hasVisitType) opQuery.visitType = { $regex: escapeRegex(String(q.visitType).trim()), $options: 'i' };
-    if (hasPatientType) opQuery.patientType = { $regex: escapeRegex(String(q.patientType).trim()), $options: 'i' };
-    if (timeWinRegs !== null) opQuery.regNo = { $in: timeWinRegs };
-
-    const opCol = await getMongoCollection('op_reports');
-    const matchedRegs = (await opCol.find(opQuery, { projection: { _id: 0, regNo: 1 } }).toArray()).map((r) => r.regNo);
-
-    const conditions = [{ regNo: { $in: matchedRegs } }];
-    if (hasDoc) conditions.push({ doctor: { $regex: escapeRegex(String(q.doctor).trim()), $options: 'i' } });
-    if (hasVisitType) conditions.push({ visitType: { $regex: escapeRegex(String(q.visitType).trim()), $options: 'i' } });
-    if (hasPatientType) conditions.push({ patientType: { $regex: escapeRegex(String(q.patientType).trim()), $options: 'i' } });
-    and.push({ $or: conditions });
-  }
-
-  if (and.length) filter.$and = and;
   return filter;
 }
 
@@ -1063,9 +1142,8 @@ export async function whatsappActivity(limit = 25) {
 // ---- Patient-wise view -------------------------------------------------------
 
 const MESSAGE_FIELDS = [
-  'document', 'documentLabel', 'status', 'createdAt', 'acceptedAt', 'deliveredAt', 'readAt', 'failedAt',
+  'provider', 'document', 'documentLabel', 'status', 'createdAt', 'acceptedAt', 'deliveredAt', 'readAt', 'failedAt',
   'error', 'failedDetail', 'trigger', 'via', 'triggeredBy', 'attempts', 'nextRetryAt', 'imported', 'notOnWhatsApp',
-  'liveMode', 'doctor', 'visitType', 'patientType',
 ];
 
 /** A patient's overall state: the weakest step across their reports' latest messages. */
@@ -1101,9 +1179,6 @@ export async function whatsappPatients(q = {}) {
           regNo: { $last: '$regNo' },
           patientName: { $last: '$patientName' },
           department: { $last: '$department' },
-          doctor: { $last: '$doctor' },
-          visitType: { $last: '$visitType' },
-          patientType: { $last: '$patientType' },
           toNumber: { $last: '$toNumber' },
           firstAt: { $min: '$createdAt' },
           lastAt: { $max: { $ifNull: ['$readAt', { $ifNull: ['$deliveredAt', { $ifNull: ['$acceptedAt', '$createdAt'] }] }] } },
@@ -1138,9 +1213,6 @@ export async function whatsappPatients(q = {}) {
       regNo: g.regNo,
       patientName: g.patientName,
       department: g.department,
-      doctor: g.doctor,
-      visitType: g.visitType,
-      patientType: g.patientType,
       toNumber: g.toNumber,
       firstAt: g.firstAt,
       lastAt: g.lastAt,
@@ -1289,10 +1361,10 @@ function previousRange(from, to) {
 /**
  * Did every OP patient with lab orders in the range get their report on WhatsApp?
  */
-async function coverage(from, to, win = null, q = {}) {
+async function coverage(from, to, win = null) {
   if (!DATE_RE.test(from || '') || !DATE_RE.test(to || '')) return null;
   let reports = await (await getMongoCollection('op_reports'))
-    .find({ date: { $gte: from, $lte: to } }, { projection: { _id: 0, date: 1, regNo: 1, name: 1, mobile: 1, department: 1, doctor: 1, visitType: 1, patientType: 1, dateCount: 1, reportStatus: 1, visitDate: 1 } })
+    .find({ date: { $gte: from, $lte: to } }, { projection: { _id: 0, date: 1, regNo: 1, name: 1, mobile: 1, department: 1, dateCount: 1, reportStatus: 1, visitDate: 1 } })
     .toArray();
   if (win) {
     const start = istAt(from, win.fromTime).getTime();
@@ -1301,45 +1373,6 @@ async function coverage(from, to, win = null, q = {}) {
       const t = visitMoment(r)?.getTime();
       return t >= start && t < end;
     });
-  }
-  if (q.regNo) {
-    const rx = new RegExp(escapeRegex(String(q.regNo).trim()), 'i');
-    reports = reports.filter((r) => rx.test(String(r.regNo || '')));
-  }
-  if (q.patientName || q.name) {
-    const rx = new RegExp(escapeRegex(String(q.patientName || q.name).trim()), 'i');
-    reports = reports.filter((r) => rx.test(String(r.name || '')));
-  }
-  if (q.mobile || q.phone) {
-    const mob = String(q.mobile || q.phone).replace(/\D/g, '');
-    if (mob) reports = reports.filter((r) => String(r.mobile || '').replace(/\D/g, '').includes(mob));
-  }
-  if (q.department) {
-    const rx = new RegExp(escapeRegex(String(q.department).trim()), 'i');
-    reports = reports.filter((r) => rx.test(String(r.department || '')));
-  }
-  if (q.doctor) {
-    const rx = new RegExp(escapeRegex(String(q.doctor).trim()), 'i');
-    reports = reports.filter((r) => rx.test(String(r.doctor || '')));
-  }
-  if (q.visitType) {
-    const rx = new RegExp(escapeRegex(String(q.visitType).trim()), 'i');
-    reports = reports.filter((r) => rx.test(String(r.visitType || '')));
-  }
-  if (q.patientType) {
-    const rx = new RegExp(escapeRegex(String(q.patientType).trim()), 'i');
-    reports = reports.filter((r) => rx.test(String(r.patientType || '')));
-  }
-  if (q.q) {
-    const rx = new RegExp(escapeRegex(String(q.q).trim()), 'i');
-    const qMob = String(q.q).replace(/\D/g, '');
-    reports = reports.filter((r) =>
-      rx.test(String(r.name || '')) ||
-      rx.test(String(r.regNo || '')) ||
-      rx.test(String(r.department || '')) ||
-      rx.test(String(r.doctor || '')) ||
-      (qMob && String(r.mobile || '').replace(/\D/g, '').includes(qMob))
-    );
   }
   const c = await collection();
   const msgs = await c
@@ -1530,7 +1563,7 @@ export async function whatsappInsights(q = {}) {
     departments: f.departments.map((d) => ({ department: d._id, total: d.total, delivered: d.delivered, read: d.read, failed: d.failed })),
     staff: f.staff.map((s) => ({ user: s._id || 'unknown', total: s.total, failed: s.failed, manual: s.manual })),
     attention: f.attention[0] ? { ...f.attention[0], _id: undefined } : { fixable: 0, nowa: 0, unread24: 0, stuck6: 0, autoRetrying: 0 },
-    coverage: await coverage(q.from, q.to, isReportBasis(q.basis) ? timeWindow(q) : null, q),
+    coverage: await coverage(q.from, q.to, isReportBasis(q.basis) ? timeWindow(q) : null),
   };
 }
 

@@ -29,6 +29,7 @@ import { failureCategory, getPollState, retryQueueFacts, whatsappReportData, wha
 import { describeOpReportQuery, opReportQuery } from './opReportQuery.js';
 import { cleanLookupId, lookupLabReport } from './labLookupService.js';
 import { checkWhatsAppNumber } from './watiService.js';
+import { getWahaSessionStatus } from './wahaService.js';
 import { comparePatients, detailsForModel, patientDetails, patientJourney } from './patientInsightService.js';
 import { buildChatExport, listResults, numberResult, saveReply } from './chatResultsService.js';
 import { searchPatients } from './patientSearchService.js';
@@ -547,11 +548,12 @@ function istTime(date) {
 
 async function whatsappStatusFacts() {
   const today = todayIst().iso;
-  const [settings, usage, queue, todaySummary] = await Promise.all([
+  const [settings, usage, queue, todaySummary, waha] = await Promise.all([
     getWatiSettings(),
     watiUsage(),
     retryQueueFacts(),
     whatsappSummary({ from: today, to: today }),
+    getWahaSessionStatus().catch(() => null),
   ]);
   const poll = getPollState();
   const link = whatsappLinkInfo();
@@ -572,7 +574,7 @@ async function whatsappStatusFacts() {
     liveMode: Boolean(settings.liveEnabled),
     // The app can't ask WATI for free whether it's accepting calls — it only knows what its own calls got back.
     watiApi: refusing
-      ? `REFUSING calls — WATI API usage limit (429) since ${istTime(lastRefused || usage.pausedUntil)}. Refused reports are re-sent automatically.`
+      ? `REFUSING calls — WATI API usage limit (429) since ${istTime(lastRefused || usage.pausedUntil)}. ${setting('retry.enabled') ? 'Refused reports are re-sent automatically.' : 'Automatic retries are off — retry manually in WhatsApp Monitor once quota resets.'}`
       : lastOk && Date.now() - lastOk.getTime() < 6 * 3600_000
         ? `Accepting calls — the latest call went through at ${istTime(lastOk)}`
         : 'UNKNOWN — this app has made no WATI calls in the last few hours, so it cannot tell whether WATI is accepting. Do not say WhatsApp is working.',
@@ -589,10 +591,26 @@ async function whatsappStatusFacts() {
     messagesToday: { ...c, total: todaySummary.total },
     waitingForAutomaticRetry: queue.waiting,
     nextRetryAt: istTime(queue.nextRetryAt),
+    wahaFailsafe: waha
+      ? {
+          configured: waha.configured,
+          enabled: waha.failoverEnabled,
+          session: waha.session,
+          status: waha.status,
+          sendsToday: usage.today?.wahaSend || 0,
+        }
+      : null,
   };
 
   const rows = [
     { label: 'WATI', value: configured ? 'Configured' : 'Not configured', tone: configured ? 'ok' : 'bad' },
+    {
+      label: 'WAHA failsafe',
+      value: waha?.configured
+        ? `${waha.failoverEnabled ? 'Ready' : 'Off'} (${waha.session}: ${waha.status || 'UNKNOWN'})`
+        : 'Not configured (set WAHA_API_KEY)',
+      tone: waha?.configured && waha.status === 'WORKING' ? 'ok' : 'warn',
+    },
     { label: 'Mode', value: settings.liveEnabled ? 'Live (to patients)' : 'Test mode', tone: settings.liveEnabled ? 'ok' : 'warn' },
     ...(settings.liveEnabled ? [] : [{ label: 'Test number', value: settings.fixedNumber }]),
     ...(extraLine ? [{ label: 'Extra line', value: extraLine, tone: settings.liveEnabled ? 'warn' : undefined }] : []),
@@ -1407,8 +1425,13 @@ async function ruleBasedAnswer(messages, ctx) {
     ];
     if (!w.watiConfigured) parts.push('WATI is not configured on the server.');
     if (w.watiApi.startsWith('REFUSING')) {
+      const failoverNote = w.wahaFailsafe?.configured && w.wahaFailsafe?.enabled
+        ? ` Self-hosted WAHA failsafe (${w.wahaFailsafe.session}: ${w.wahaFailsafe.status}) is active and sends reports automatically while WATI is limited.`
+        : setting('retry.enabled')
+          ? ' Refused reports are re-sent automatically — no need to click again.'
+          : ' Automatic retries are off — retry manually in WhatsApp Monitor once quota resets.';
       parts.push(
-        `WATI is refusing calls (its API usage limit)${w.pausedUntil ? `; the app tries again after ${w.pausedUntil}` : ''}. Refused reports are re-sent automatically — no need to click again.`,
+        `WATI is refusing calls (its API usage limit)${w.pausedUntil ? `; the app tries again after ${w.pausedUntil}` : ''}.${failoverNote}`,
       );
     }
     parts.push(`Today: ${m.total} message${m.total === 1 ? '' : 's'} — ${m.sent + m.delivered + m.read} sent, ${m.read} read, ${m.failed} failed.`);

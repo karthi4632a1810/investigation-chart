@@ -5,6 +5,8 @@
  * template via GET /api/v1/getMessageTemplates).
  */
 import { config } from '../config.js';
+import { setting } from './appSettingsService.js';
+import { isWahaFailoverAvailable, sendWahaDocument } from './wahaService.js';
 import { countWatiCall, noteWatiOk, noteWatiRateLimited, watiPausedUntil } from './watiBudget.js';
 import { logRetryStart, logSendResult, logSendStart } from './whatsappLogService.js';
 
@@ -89,23 +91,35 @@ export function documentLine(label, extra) {
  *     patientName, department, liveMode }. Every send with it is recorded as
  *   pending -> sent / failed, and later delivered / read.
  */
-export async function sendInvestigationReportWhatsApp({ toNumber, name, note, pdfUrl, log, template }) {
-  if (!config.wati.endpoint || !config.wati.accessToken) {
+export async function sendInvestigationReportWhatsApp({
+  toNumber,
+  name,
+  note,
+  pdfUrl,
+  pdfBuffer,
+  objectKey,
+  fileName,
+  log,
+  template,
+}) {
+  const watiConfigured = Boolean(config.wati.endpoint && config.wati.accessToken);
+  const wahaFailover = isWahaFailoverAvailable();
+  if (!watiConfigured && !wahaFailover) {
     throw new Error('WATI is not configured — set WATI_URL and WATI_TOKEN in .env (or API_ENDPOINT and WATI_ACCESS_TOKEN in server/.env)');
   }
   if (!toNumber) throw new Error('toNumber is required');
-  if (!pdfUrl) throw new Error('pdfUrl is required');
+  if (!pdfUrl && !objectKey && !pdfBuffer) throw new Error('pdfUrl or PDF file is required');
 
   const digits = toWatiNumber(toNumber);
 
   const templateName = template && DOCUMENT_TEMPLATES[template] ? template : config.wati.templateId;
   const builder = DOCUMENT_TEMPLATES[templateName];
   const parameters = builder
-    ? builder(name || 'Patient', note, pdfUrl)
+    ? builder(name || 'Patient', note, pdfUrl || '')
     : [
         { name: '1', value: name || 'Patient' },
         { name: '2', value: note || ' ' },
-        { name: '3', value: pdfUrl },
+        { name: '3', value: pdfUrl || '' },
       ];
   const payload = {
     template_name: templateName,
@@ -120,15 +134,45 @@ export async function sendInvestigationReportWhatsApp({ toNumber, name, note, pd
       ? await logSendStart({ ...log, toNumber: digits, template: templateName, patientName: log.patientName ?? name }).catch(() => null)
       : null;
 
+  const sendViaWahaFailover = async (failoverReason) => {
+    const wahaRes = await sendWahaDocument({
+      toNumber: digits,
+      name: name || 'Patient',
+      note,
+      template: templateName,
+      pdfUrl,
+      pdfBuffer,
+      objectKey,
+      fileName,
+    });
+    return { ...wahaRes, failoverReason };
+  };
+
   try {
-    // While WATI is refusing calls (429), automatic sends don't spend more of the
-    // quota: they're recorded as failed and retried once the pause ends.
-    // A person clicking Send still tries.
+    // While WATI is refusing calls (429), route straight to WAHA failsafe when
+    // configured; otherwise automatic sends wait instead of wasting quota.
     const paused = watiPausedUntil();
-    if (paused && log?.trigger === 'auto') {
-      throw new Error(`WATI API usage limit exceeded (429) — sending paused until ${paused.toISOString()}, will retry`);
+    let data;
+    if (!watiConfigured && wahaFailover) {
+      data = await sendViaWahaFailover('WATI not configured');
+    } else if (paused && wahaFailover) {
+      data = await sendViaWahaFailover(`WATI API usage limit reached (paused until ${paused.toISOString()})`);
+    } else if (paused && log?.trigger === 'auto') {
+      const suffix = setting('retry.enabled') ? ', will retry' : ' — automatic retries are off';
+      throw new Error(`WATI API usage limit exceeded (429) — sending paused until ${paused.toISOString()}${suffix}`);
+    } else {
+      try {
+        data = await postTemplate(digits, payload);
+      } catch (watiError) {
+        const isQuotaError = Boolean(watiError?.rateLimited) || /\b429\b|usage limit/i.test(String(watiError?.message || ''));
+        if (isQuotaError && wahaFailover) {
+          console.warn(`[whatsapp] WATI hit API limit — failing over to WAHA for +${digits}`);
+          data = await sendViaWahaFailover(watiError.message);
+        } else {
+          throw watiError;
+        }
+      }
     }
-    const data = await postTemplate(digits, payload);
     await logSendResult(logId, { ok: true, response: data }).catch(() => {});
     // logId: the WhatsApp Monitor record, so the caller can follow its ticks.
     return { ...data, logId };
@@ -155,7 +199,10 @@ async function postTemplate(digits, payload) {
     // WATI's API usage limit (shared by sending and status checks) — temporary.
     countWatiCall('send', { rateLimited: true }).catch(() => {});
     noteWatiRateLimited();
-    throw new Error('WATI API usage limit exceeded (429) — will retry later');
+    throw Object.assign(
+      new Error(setting('retry.enabled') ? 'WATI API usage limit exceeded (429) — will retry later' : 'WATI API usage limit exceeded (429) — automatic retries are off'),
+      { rateLimited: true, status: 429 },
+    );
   }
   countWatiCall('send').catch(() => {});
   noteWatiOk();

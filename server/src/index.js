@@ -1,7 +1,7 @@
 import express from 'express';
 import cors from 'cors';
 import { config } from './config.js';
-import { loadSettings, publicSettings, settingsScreen, startSettingsRefresh, updateSettings } from './services/appSettingsService.js';
+import { ensureWatiQuotaSafeDefaults, loadSettings, publicSettings, settingsScreen, startSettingsRefresh, updateSettings } from './services/appSettingsService.js';
 import { getLabDetail, searchInvestigation } from './services/emrService.js';
 import {
   ensureReportPdfForMode,
@@ -23,6 +23,7 @@ import {
 import { getPdfStream, pdfExists, reportObjectKey } from './services/storageService.js';
 import { handleReportsApi, handleReportsDownload } from './services/reportsApiService.js';
 import { isWebhookKey, readDocToken, webhookKey, whatsappLinkInfo } from './services/publicLinkService.js';
+import { getWahaSessionStatus } from './services/wahaService.js';
 import { watiUsage } from './services/watiBudget.js';
 import { getWatiSettings, updateWatiSettings } from './services/watiSettingsService.js';
 import { clearSessionCookie, getSessionUser, loadSessionAccount, requireSession, setSessionCookie } from './services/sessionService.js';
@@ -63,7 +64,9 @@ import { chatExportStream, EXPORT_TYPES as CHAT_EXPORT_TYPES } from './services/
 import { checkMessageStatus, retryQueueFacts } from './services/whatsappLogService.js';
 import {
   getPollState,
+  getWahaWebhookState,
   getWhatsappMessage,
+  handleWahaWebhook,
   handleWatiWebhook,
   listWhatsappMessages,
   whatsappNumberStatuses,
@@ -79,7 +82,7 @@ import { retryWhatsAppMessage, startWhatsAppRetryWorker } from './services/whats
 
 import fs from 'fs';
 import path from 'path';
-import { fileURLToPath } from 'url';
+import { fileURLToPath, pathToFileURL } from 'url';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -137,11 +140,17 @@ export function createApp() {
   });
 
   /** WATI webhook (Connectors → Webhooks): message sent / delivered / read / failed. */
+  app.get('/api/public/wati-webhook/:key', (req, res) => {
+    if (!isWebhookKey(req.params.key)) return res.status(404).json({ ok: false });
+    res.json({ ok: true, webhook: 'wati' });
+  });
+
   app.post('/api/public/wati-webhook/:key', async (req, res) => {
     if (!isWebhookKey(req.params.key)) return res.status(404).json({ ok: false });
     // Always 200 once the key is right, so WATI doesn't keep re-sending an event.
     try {
-      const events = Array.isArray(req.body) ? req.body : [req.body];
+      const payload = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body;
+      const events = Array.isArray(payload) ? payload : [payload];
       const results = [];
       for (const event of events) results.push(await handleWatiWebhook(event || {}));
       res.json({ ok: true, results });
@@ -149,6 +158,27 @@ export function createApp() {
       console.warn(`[whatsapp] webhook event not processed: ${error.message}`);
       res.json({ ok: true, error: error.message });
     }
+  });
+
+  /** WAHA webhook (Guide section 7): message.ack, session.status, message. */
+  app.get('/api/public/waha-webhook/:key', (req, res) => {
+    if (!isWebhookKey(req.params.key)) return res.status(404).json({ ok: false });
+    res.json({ ok: true, webhook: 'waha' });
+  });
+
+  app.post('/api/public/waha-webhook/:key', (req, res) => {
+    if (!isWebhookKey(req.params.key)) return res.status(404).json({ ok: false });
+    if (config.waha.webhookSecret && req.get('X-Webhook-Secret') !== config.waha.webhookSecret) {
+      return res.status(401).json({ ok: false });
+    }
+    // Reply 200 immediately per WAHA Developer Guide section 7.3, then process.
+    const payload = typeof req.body === 'string' ? (() => { try { return JSON.parse(req.body || '{}'); } catch { return {}; } })() : (req.body || {});
+    res.sendStatus(200);
+    setImmediate(() => {
+      handleWahaWebhook(payload).catch((error) => {
+        console.warn(`[waha] webhook event not processed: ${error.message}`);
+      });
+    });
   });
 
   // Audit log: records API actions as they finish (auditMiddleware.js) —
@@ -355,14 +385,11 @@ app.get('/api/detail/:orderid', async (req, res) => {
     }
   });
 
-  /**
-   * WATI live-mode settings — see watiSettingsService.js. `liveEnabled: false`
-   * (the default) routes manual sends to `fixedNumber` instead of real patient
-   * numbers, and disables the automation's auto-send entirely.
-   */
+  /** WATI live-mode settings — see watiSettingsService.js. */
   app.get('/api/wati/settings', async (_req, res) => {
     try {
-      res.json({ ok: true, settings: await getWatiSettings() });
+      const [settings, waha] = await Promise.all([getWatiSettings(), getWahaSessionStatus().catch(() => null)]);
+      res.json({ ok: true, settings, waha });
     } catch (error) {
       res.status(503).json({ ok: false, error: `Settings store unavailable: ${error.message}` });
     }
@@ -431,9 +458,6 @@ app.get('/api/detail/:orderid', async (req, res) => {
           triggeredBy: getSessionUser(req),
           patientName: record?.name || '',
           department: record?.department || '',
-          doctor: record?.doctor || '',
-          visitType: record?.visitType || '',
-          patientType: record?.patientType || '',
           liveMode: settings.liveEnabled,
           numberEdited: Boolean(req.body?.toNumber) && toWatiNumber(req.body.toNumber) !== toWatiNumber(defaultNumber),
         },
@@ -609,15 +633,6 @@ app.get('/api/detail/:orderid', async (req, res) => {
     document: req.query.document,
     trigger: req.query.trigger,
     q: req.query.q,
-    regNo: req.query.regNo,
-    patientName: req.query.patientName || req.query.name,
-    mobile: req.query.mobile || req.query.phone || req.query.toNumber,
-    department: req.query.department,
-    doctor: req.query.doctor,
-    visitType: req.query.visitType,
-    patientType: req.query.patientType,
-    liveMode: req.query.liveMode,
-    triggeredBy: req.query.triggeredBy,
     page: req.query.page,
     limit: req.query.limit,
   });
@@ -705,16 +720,20 @@ app.get('/api/detail/:orderid', async (req, res) => {
     }
   });
 
-  /** WATI API calls made (today / this month), status-check state, webhook and link setup. */
+  /** WATI API calls made (today / this month), status-check state, webhook, WAHA failsafe, and link setup. */
   app.get('/api/admin/whatsapp/wati-usage', async (req, res) => {
     try {
+      const canWrite = effectivePermissions(req.user).screens.monitor === 'write';
+      const [usage, waha] = await Promise.all([watiUsage(), getWahaSessionStatus().catch(() => null)]);
       res.json({
         ok: true,
-        usage: await watiUsage(),
+        usage,
         poll: getPollState(),
         link: whatsappLinkInfo(),
+        waha: waha ? { ...waha, webhook: getWahaWebhookState() } : null,
         // The webhook URL is a secret — only for those who can change things here.
-        webhookPath: effectivePermissions(req.user).screens.monitor === 'write' ? `/api/public/wati-webhook/${webhookKey()}` : null,
+        webhookPath: canWrite ? `/api/public/wati-webhook/${webhookKey()}` : null,
+        wahaWebhookPath: canWrite ? `/api/public/waha-webhook/${webhookKey()}` : null,
       });
     } catch (error) {
       res.status(500).json({ ok: false, error: error.message });
@@ -991,24 +1010,29 @@ app.get('/api/detail/:orderid', async (req, res) => {
   return app;
 }
 
-// Master Settings first — the scheduler, retries and sessions read them.
-await loadSettings();
-startSettingsRefresh();
-applyRetention().catch((error) => console.warn(`[audit] retention not updated: ${error.message}`));
+const isMain = process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href;
 
-const app = createApp();
+if (isMain) {
+  // Master Settings first — the scheduler, retries and sessions read them.
+  await loadSettings();
+  await ensureWatiQuotaSafeDefaults();
+  startSettingsRefresh();
+  applyRetention().catch((error) => console.warn(`[audit] retention not updated: ${error.message}`));
 
-app.listen(config.port, () => {
-  console.log(`Server running on http://localhost:${config.port}`);
-  console.log(`Serving static UI from: ${clientDistPath} (exists: ${fs.existsSync(clientDistPath)})`);
-  console.log('Server restarted to load updated .env credentials!');
-});
+  const app = createApp();
 
-startOpReportScheduler();
+  app.listen(config.port, () => {
+    console.log(`Server running on http://localhost:${config.port}`);
+    console.log(`Serving static UI from: ${clientDistPath} (exists: ${fs.existsSync(clientDistPath)})`);
+    console.log('Server restarted to load updated .env credentials!');
+  });
 
-// WhatsApp monitor: import earlier test-number messages once, then keep
-// delivered / read up to date (webhooks, or sparse status checks).
-startWhatsAppRetryWorker();
-getWatiSettings()
-  .then((settings) => startWhatsAppStatusPoller([settings.fixedNumber]))
-  .catch((error) => console.warn(`[whatsapp] status poller not started: ${error.message}`));
+  startOpReportScheduler();
+
+  // WhatsApp monitor: import earlier test-number messages once, then keep
+  // delivered / read up to date (webhooks, or sparse status checks).
+  startWhatsAppRetryWorker();
+  getWatiSettings()
+    .then((settings) => startWhatsAppStatusPoller([settings.fixedNumber]))
+    .catch((error) => console.warn(`[whatsapp] status poller not started: ${error.message}`));
+}

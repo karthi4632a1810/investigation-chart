@@ -11,19 +11,7 @@ import {
   refreshWhatsappStatuses,
   retryWhatsappMessage,
 } from '../../api/client';
-import {
-  AlertIcon,
-  CalendarIcon,
-  CheckIcon,
-  ClockIcon,
-  CloseIcon,
-  CopyIcon,
-  FilterIcon,
-  RefreshIcon,
-  RotateCcwIcon,
-  SearchIcon,
-  WhatsAppIcon,
-} from '../Icons';
+import { AlertIcon, CheckIcon, CloseIcon, CopyIcon, RefreshIcon, SearchIcon, WhatsAppIcon } from '../Icons';
 import { track } from '../../utils/audit';
 import { ChartCard, Columns, Delta, HBars, LegendItem, RateLines, StackedColumns, StackedHBars, StatTile } from './Charts';
 
@@ -228,19 +216,27 @@ function Timeline({ message }) {
 }
 
 /** Plain-language meaning of a failure, shown above WATI's own wording. */
-function explainFailure(text) {
+function explainFailure(text, retryEnabled = false) {
   const t = String(text || '');
   if (/not a whatsapp number|not a valid whatsapp|invalid|undeliverable|131026/i.test(t))
-    return 'WhatsApp says this number can\'t receive messages: it may not be on WhatsApp or be mistyped — or the phone may just be off, or its data off. It\'s retried automatically every 6 hours for 3 days; if it keeps failing, check the mobile number in the EMR.';
-  if (/429|usage limit/i.test(t)) return 'WATI\'s API usage limit was reached, so WATI refused the message for now. It is retried automatically every hour until it goes through.';
-  if (/timeout|aborted|network|fetch failed|ECONN|socket|503|502|busy/i.test(t)) return 'WATI or the network was briefly unavailable. This is retried automatically.';
+    return retryEnabled
+      ? 'WhatsApp says this number can\'t receive messages: it may not be on WhatsApp or be mistyped — or the phone may just be off, or its data off. It\'s retried automatically every 6 hours for 3 days; if it keeps failing, check the mobile number in the EMR.'
+      : 'WhatsApp says this number can\'t receive messages: it may not be on WhatsApp or be mistyped — or the phone may just be off, or its data off. Automatic retries are off; check the mobile number in the EMR or press Retry now.';
+  if (/429|usage limit/i.test(t))
+    return retryEnabled
+      ? 'WATI\'s API usage limit was reached, so WATI refused the message for now. It is retried automatically every hour until it goes through.'
+      : 'WATI\'s API usage limit was reached, so WATI refused the message. Automatic retries are off — retry manually once WATI quota resets.';
+  if (/timeout|aborted|network|fetch failed|ECONN|socket|503|502|busy/i.test(t))
+    return retryEnabled
+      ? 'WATI or the network was briefly unavailable. This is retried automatically.'
+      : 'WATI or the network was briefly unavailable. Automatic retries are off — press Retry now to try again.';
   if (/undeliverable|re-?engage|24 ?hours|blocked/i.test(t)) return 'WhatsApp would not deliver it (the patient may have blocked the business number or be unreachable).';
   if (/template/i.test(t)) return 'WATI rejected the message template. Check the template in the WATI dashboard.';
   if (/no longer available|no patient data/i.test(t)) return 'The report itself is missing, so there is nothing to send.';
   return 'WATI did not accept or deliver this message.';
 }
 
-function MessageDrawer({ id, onClose, onChanged, readOnly = false }) {
+function MessageDrawer({ id, onClose, onChanged, readOnly = false, retryEnabled = false }) {
   const [message, setMessage] = useState(null);
   // Audit log: whose message was opened (once per drawer).
   const opened = useRef(false);
@@ -326,14 +322,16 @@ function MessageDrawer({ id, onClose, onChanged, readOnly = false }) {
             {message.status === 'failed' && (
               <div className="wa-failure" role="alert">
                 <div className="wa-failure-title">Why it failed</div>
-                <p>{explainFailure(message.failedDetail || message.error)}</p>
+                <p>{explainFailure(message.failedDetail || message.error, retryEnabled)}</p>
                 {(message.failedDetail || message.error) && <p className="wa-failure-raw">WATI: {message.failedDetail || message.error}</p>}
                 <p className="wa-failure-retry">
-                  {message.nextRetryAt
+                  {message.nextRetryAt && retryEnabled
                     ? `Retried automatically every 6 hours for 3 days${message.notOnWhatsApp ? ' (in case the "not on WhatsApp" tag is wrong — the phone may just be off)' : ''} — tried ${message.attempts || 1} time${(message.attempts || 1) === 1 ? '' : 's'}, next at ${formatTime(message.nextRetryAt)}.`
-                    : (message.attempts || 1) > 1
-                      ? `Tried ${message.attempts} times — no more automatic retries. Press Retry to try again.`
-                      : 'Not retried automatically — fix the cause, then press Retry.'}
+                    : !retryEnabled
+                      ? 'Automatic retries are turned off — fix the cause, then press Retry now.'
+                      : (message.attempts || 1) > 1
+                        ? `Tried ${message.attempts} times — no more automatic retries. Press Retry to try again.`
+                        : 'Not retried automatically — fix the cause, then press Retry.'}
                 </p>
                 {!readOnly && message.document === 'lab' && message.regNo && (
                   <button type="button" className="btn wa-retry" onClick={retryNow} disabled={retrying}>
@@ -350,10 +348,12 @@ function MessageDrawer({ id, onClose, onChanged, readOnly = false }) {
               {message.reportDate && <div><dt>Report date</dt><dd>{dmy(message.reportDate)}</dd></div>}
               {message.department && <div><dt>Department</dt><dd>{message.department}</dd></div>}
               <div><dt>Mode</dt><dd>{message.trigger === 'imported' ? '—' : message.liveMode ? 'Live' : 'Test / manual'}</dd></div>
+              <div><dt>Provider</dt><dd>{message.provider === 'waha' ? 'WAHA (self-hosted failsafe)' : 'WATI'}</dd></div>
               <div><dt>Template</dt><dd>{message.template || '—'}</dd></div>
-              <div><dt>WATI status</dt><dd>{message.watiStatus || '—'}</dd></div>
+              <div><dt>{message.provider === 'waha' ? 'WAHA status' : 'WATI status'}</dt><dd>{message.provider === 'waha' ? (message.wahaStatus || '—') : (message.watiStatus || '—')}</dd></div>
               <div><dt>Last checked</dt><dd>{formatTime(message.lastCheckedAt)}</dd></div>
               {message.watiMessageId && <div><dt>WATI message id</dt><dd className="wa-mono">{message.watiMessageId}</dd></div>}
+              {message.wahaMessageId && <div><dt>WAHA message id</dt><dd className="wa-mono">{message.wahaMessageId}</dd></div>}
             </dl>
             {!readOnly && (
             <button type="button" className="btn btn-secondary wa-check" onClick={checkNow} disabled={checking}>
@@ -430,7 +430,7 @@ function PatientsTable({ patients, onOpen, changed }) {
                 <td>
                   <div className="wa-cell-main">{p.patientName || '—'}</div>
                   <div className="wa-cell-sub">
-                    {[p.regNo, p.reportDate && `reported ${dmy(p.reportDate)}`, p.department, p.doctor].filter(Boolean).join(' · ') || 'Imported from WATI'}
+                    {[p.regNo, p.reportDate && `reported ${dmy(p.reportDate)}`, p.department].filter(Boolean).join(' · ') || 'Imported from WATI'}
                   </div>
                 </td>
                 <td onClick={(e) => e.stopPropagation()}>
@@ -596,21 +596,24 @@ function CoverageCard({ coverage, liveEnabled, range }) {
   );
 }
 
-const ATTENTION = [
-  { key: 'fixable', filter: 'fixable', icon: 'failed', label: 'Failed to send', hint: 'Retried automatically (every 6 h for 3 days) — or open one and press Retry' },
-  { key: 'nowa', filter: 'nowa', icon: 'nowa', label: 'Not on WhatsApp', hint: 'Retried every 6 h for 3 days in case the phone was off — check the mobile in the EMR' },
-  { key: 'unread24', filter: 'unread24', icon: 'delivered', label: 'Delivered, unread for 24 h+', hint: 'Patient may need a call' },
-  { key: 'stuck6', filter: 'stuck6', icon: 'sent', label: 'One tick for 6 h+', hint: 'Phone off or no internet' },
-];
+function attentionItems(retryEnabled) {
+  return [
+    { key: 'fixable', filter: 'fixable', icon: 'failed', label: 'Failed to send', hint: retryEnabled ? 'Retried automatically (every 6 h for 3 days) — or open one and press Retry' : 'Automatic retries are off — open one and press Retry now' },
+    { key: 'nowa', filter: 'nowa', icon: 'nowa', label: 'Not on WhatsApp', hint: retryEnabled ? 'Retried every 6 h for 3 days in case the phone was off — check the mobile in the EMR' : 'Automatic retries are off — check the mobile number in the EMR' },
+    { key: 'unread24', filter: 'unread24', icon: 'delivered', label: 'Delivered, unread for 24 h+', hint: 'Patient may need a call' },
+    { key: 'stuck6', filter: 'stuck6', icon: 'sent', label: 'One tick for 6 h+', hint: 'Phone off or no internet' },
+  ];
+}
 const SPECIAL_FILTER_LABEL = {
   fixable: 'Failed — can be fixed',
   unread24: 'Unread 24 h+',
   stuck6: 'One tick 6 h+',
 };
 
-function AttentionCard({ attention, onShow }) {
+function AttentionCard({ attention, onShow, retryEnabled = false }) {
   if (!attention) return null;
-  const total = ATTENTION.reduce((sum, a) => sum + (attention[a.key] || 0), 0);
+  const items = attentionItems(retryEnabled);
+  const total = items.reduce((sum, a) => sum + (attention[a.key] || 0), 0);
   return (
     <section className="viz-card wa-attention">
       <header className="viz-card-head">
@@ -629,7 +632,7 @@ function AttentionCard({ attention, onShow }) {
         </div>
       ) : (
         <ul className="wa-attention-list">
-          {ATTENTION.map((a) => (
+          {items.map((a) => (
             <li key={a.key} className={attention[a.key] ? 'has-items' : ''}>
               <span className={`wa-feed-icon is-${a.icon === 'nowa' ? 'failed' : a.icon}`}>
                 <StatusIcon status={a.icon} size={16} />
@@ -637,7 +640,7 @@ function AttentionCard({ attention, onShow }) {
               <span className="wa-attention-text">
                 <b>{a.label}</b>
                 <span>
-                  {a.key === 'fixable' && attention.autoRetrying ? `${attention.autoRetrying} retrying automatically · ` : ''}
+                  {a.key === 'fixable' && retryEnabled && attention.autoRetrying ? `${attention.autoRetrying} retrying automatically · ` : ''}
                   {a.hint}
                 </span>
               </span>
@@ -683,13 +686,15 @@ function CopyField({ value }) {
   );
 }
 
-function WatiCard({ info, now, readOnly = false }) {
+function WatiCard({ info, now, readOnly = false, retryEnabled = false }) {
   const [showSetup, setShowSetup] = useState(false);
   if (!info) return null;
-  const { usage, poll, link, webhookPath } = info;
+  const { usage, poll, link, webhookPath, waha, wahaWebhookPath } = info;
   const webhookUrl = `${link?.baseUrl || window.location.origin}${webhookPath}`;
+  const wahaWebhookUrl = wahaWebhookPath ? `${link?.baseUrl || window.location.origin}${wahaWebhookPath}` : '';
   const paused = usage?.pausedUntil || poll?.pausedUntil;
   const hooked = poll?.webhook?.active;
+  const wahaOk = Boolean(waha?.configured && waha?.failoverEnabled && waha?.status === 'WORKING');
   const fmt = (n) => Number(n || 0).toLocaleString('en-IN');
 
   return (
@@ -709,12 +714,12 @@ function WatiCard({ info, now, readOnly = false }) {
               Today {fmt(usage?.today?.total)} ({fmt(usage?.today?.send)} sends · {fmt(usage?.today?.status)}/{fmt(usage?.statusChecksPerDay)} status checks)
             </span>
             <span>
-              Automatic retries today: {fmt(usage?.today?.retry)}/{fmt(usage?.retriesPerDay)}
+              {retryEnabled ? `Automatic retries today: ${fmt(usage?.today?.retry)}/${fmt(usage?.retriesPerDay)}` : 'Automatic retries: Off'}
             </span>
             <span>This month {fmt(usage?.month?.total)}{usage?.month?.rateLimited ? ` · ${fmt(usage.month.rateLimited)} refused (429)` : ''}</span>
             {paused && (
               <span className="wa-wati-warn">
-                WATI is refusing calls (usage limit). Status checks and automatic retries resume at {formatTime(paused, false)}; failed sends retry by themselves.
+                WATI is refusing calls (usage limit). {retryEnabled ? `Status checks and automatic retries resume at ${formatTime(paused, false)}.` : `Paused until ${formatTime(paused, false)}; automatic retries are off.`}
               </span>
             )}
           </div>
@@ -726,10 +731,13 @@ function WatiCard({ info, now, readOnly = false }) {
             <b>Delivered / read updates</b>
             {hooked ? (
               <span>WATI webhook connected: last event {timeAgo(poll.webhook.lastEventAt, now)}. No status checks needed.</span>
+            ) : poll?.enabled === false || (poll?.dailyChecks ?? 0) === 0 ? (
+              <span>
+                Webhook not connected yet — status polling is turned off to save WATI API quota. Connect the webhook below for free instant delivery/read ticks.
+              </span>
             ) : (
               <span>
                 Webhook not connected, so WATI is asked instead, 3 times per message and at most {fmt(poll?.dailyChecks)} calls a day.
-                {poll?.enabled === false && ' (Scheduled checks are turned off.)'}
               </span>
             )}
             {!readOnly && (
@@ -755,6 +763,27 @@ function WatiCard({ info, now, readOnly = false }) {
             )}
           </div>
         </div>
+
+        <div className={`wa-wati-item ${wahaOk ? 'is-ok' : 'is-warn'}`}>
+          <span className="wa-wati-icon">{wahaOk ? <CheckIcon size={16} /> : <AlertIcon size={16} />}</span>
+          <div>
+            <b>WAHA failsafe (429 backup)</b>
+            {!waha?.configured ? (
+              <span>Not configured yet — set <code>WAHA_API_KEY</code> in <code>.env</code> so sends fall back to self-hosted WAHA when WATI hits 429.</span>
+            ) : (
+              <>
+                <span>
+                  {waha.failoverEnabled ? 'Active' : 'Disabled in Settings'} · session <code>{waha.session}</code>: <b>{waha.status || 'UNKNOWN'}</b>
+                </span>
+                <span>
+                  WAHA sends today: {fmt(usage?.today?.wahaSend)} · this month: {fmt(usage?.month?.wahaSend)}
+                  {waha?.webhook?.lastEventAt ? ` · webhook ${timeAgo(waha.webhook.lastEventAt, now)}` : ''}
+                </span>
+                {waha.error && waha.status !== 'WORKING' && <span className="wa-wati-warn">{waha.error}</span>}
+              </>
+            )}
+          </div>
+        </div>
       </div>
 
       {showSetup && (
@@ -766,445 +795,23 @@ function WatiCard({ info, now, readOnly = false }) {
               <CopyField value={webhookUrl} />
             </li>
             <li>
-              Set status <b>Enabled</b> and tick <b>Template Message Sent</b>, <b>Delivered</b>, <b>Read</b>, <b>Replied</b> and <b>Failed</b>. Save.
+              Set status <b>Enabled</b> and tick <b>Template Message Sent</b>, <b>Sent Message Delivered</b>, <b>Sent Message Read</b>, <b>Sent Message Replied</b> and <b>Template Message Failed</b> (v1 or v2). Save.
             </li>
             <li>Send any report. This card turns green on the first event, and status checks stop by themselves.</li>
           </ol>
+          {wahaWebhookUrl && (
+            <>
+              <p className="wa-wati-note">
+                <b>WAHA failsafe webhook</b> (tracks delivery/read ticks when WATI fails over to WAHA):
+              </p>
+              <CopyField value={wahaWebhookUrl} />
+            </>
+          )}
           {!webhookUrl.startsWith('https://') && <p className="wa-wati-note">If WATI asks for an https address, set up HTTPS first; the URL above then changes to https.</p>}
           <p className="wa-wati-note">Keep this URL private: anyone who has it can post status updates.</p>
         </div>
       )}
     </section>
-  );
-}
-
-function AdvancedMonitorFilter({
-  advFilters,
-  onAdvChange,
-  preset,
-  onPresetChange,
-  range,
-  onRangeDateChange,
-  basis,
-  onBasisChange,
-  fromTime,
-  onFromTimeChange,
-  toTime,
-  onToTimeChange,
-  status,
-  onStatusChange,
-  docFilter,
-  onDocChange,
-  trigger,
-  onTriggerChange,
-  search,
-  onSearchChange,
-  onApply,
-  onClearAll,
-  onClose,
-  loading,
-}) {
-  function setAdv(key) {
-    return (e) => onAdvChange((prev) => ({ ...prev, [key]: e.target.value }));
-  }
-
-  return (
-    <div className="advanced-search-container enhanced-search-panel wa-adv-panel">
-      <div className="advanced-search-header-bar">
-        <div className="search-panel-title-wrap">
-          <div className="panel-badge-icon">
-            <FilterIcon size={20} />
-          </div>
-          <div>
-            <h3 className="panel-title">Advanced WhatsApp Analytics Filter</h3>
-            <p className="panel-subtitle">
-              Filter WhatsApp delivery metrics, funnel, reachability, charts and message history by patient, doctor, department, visit type, status, or trigger.
-            </p>
-          </div>
-        </div>
-
-        <button
-          type="button"
-          className="btn-panel-reset"
-          onClick={onClearAll}
-          title="Reset all filter inputs"
-        >
-          <RotateCcwIcon size={13} />
-          <span>Reset All Filters</span>
-        </button>
-      </div>
-
-      <form
-        className="enhanced-search-form"
-        onSubmit={(e) => {
-          e.preventDefault();
-          onApply();
-        }}
-      >
-        {/* Search anything */}
-        <div className="filter-card-section">
-          <div className="enhanced-field search-anything-field">
-            <label htmlFor="wa-filter-any">Search anything</label>
-            <div className="field-input-box">
-              <input
-                id="wa-filter-any"
-                value={search}
-                onChange={(e) => onSearchChange(e.target.value)}
-                placeholder="Name, UHID, mobile (any format), consulting doctor, department, or staff username"
-                className="filter-control"
-                autoComplete="off"
-              />
-            </div>
-            <small className="search-anything-hint">
-              Searches across all message logs, OP reports, and sender usernames. Combine with any field below.
-            </small>
-          </div>
-        </div>
-
-        {/* Section 1: Patient & Contact Identifiers */}
-        <div className="filter-card-section">
-          <div className="section-title-tag">
-            <span className="tag-dot" />
-            <span>Patient & Contact Identifiers</span>
-          </div>
-
-          <div className="filter-input-grid">
-            <div className="enhanced-field">
-              <label htmlFor="wa-filter-reg">UHID / Reg No</label>
-              <div className="field-input-box">
-                <input
-                  id="wa-filter-reg"
-                  value={advFilters.regNo}
-                  onChange={setAdv('regNo')}
-                  placeholder="e.g. 4585108"
-                  className="filter-control"
-                />
-              </div>
-            </div>
-
-            <div className="enhanced-field">
-              <label htmlFor="wa-filter-name">Patient Name</label>
-              <div className="field-input-box">
-                <input
-                  id="wa-filter-name"
-                  value={advFilters.patientName}
-                  onChange={setAdv('patientName')}
-                  placeholder="e.g. Saraswathi"
-                  className="filter-control"
-                />
-              </div>
-            </div>
-
-            <div className="enhanced-field">
-              <label htmlFor="wa-filter-mobile">Phone / WhatsApp Number</label>
-              <div className="field-input-box">
-                <input
-                  id="wa-filter-mobile"
-                  value={advFilters.mobile}
-                  onChange={setAdv('mobile')}
-                  placeholder="e.g. 9840123456"
-                  className="filter-control"
-                />
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Section 2: Clinical & Visit Details */}
-        <div className="filter-card-section">
-          <div className="section-title-tag">
-            <span className="tag-dot" />
-            <span>Clinical & Visit Details</span>
-          </div>
-
-          <div className="filter-input-grid">
-            <div className="enhanced-field">
-              <label htmlFor="wa-filter-dept">Department</label>
-              <div className="field-input-box">
-                <input
-                  id="wa-filter-dept"
-                  value={advFilters.department}
-                  onChange={setAdv('department')}
-                  placeholder="e.g. General Medicine, Nephrology"
-                  className="filter-control"
-                />
-              </div>
-            </div>
-
-            <div className="enhanced-field">
-              <label htmlFor="wa-filter-doc">Consulting Doctor</label>
-              <div className="field-input-box">
-                <input
-                  id="wa-filter-doc"
-                  value={advFilters.doctor}
-                  onChange={setAdv('doctor')}
-                  placeholder="e.g. Dr Prabhavathi"
-                  className="filter-control"
-                />
-              </div>
-            </div>
-
-            <div className="enhanced-field">
-              <label htmlFor="wa-filter-visit">Visit Type</label>
-              <div className="field-input-box">
-                <input
-                  id="wa-filter-visit"
-                  value={advFilters.visitType}
-                  onChange={setAdv('visitType')}
-                  placeholder="e.g. New / Review"
-                  className="filter-control"
-                />
-              </div>
-            </div>
-
-            <div className="enhanced-field">
-              <label htmlFor="wa-filter-ptype">Patient Type</label>
-              <div className="field-input-box">
-                <input
-                  id="wa-filter-ptype"
-                  value={advFilters.patientType}
-                  onChange={setAdv('patientType')}
-                  placeholder="General / Corporate"
-                  className="filter-control"
-                />
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Section 3: Message & Delivery Attributes */}
-        <div className="filter-card-section">
-          <div className="section-title-tag">
-            <span className="tag-dot" />
-            <span>Message & Delivery Attributes</span>
-          </div>
-
-          <div className="filter-input-grid">
-            <div className="enhanced-field">
-              <label htmlFor="wa-filter-status">Delivery Status</label>
-              <div className="field-input-box">
-                <select
-                  id="wa-filter-status"
-                  value={status}
-                  onChange={(e) => onStatusChange(e.target.value)}
-                  className="filter-control"
-                >
-                  <option value="">All Statuses</option>
-                  <option value="read">Read (Blue ticks)</option>
-                  <option value="delivered">Delivered (Double ticks)</option>
-                  <option value="sent">Sent (Accepted by WATI)</option>
-                  <option value="pending">Pending</option>
-                  <option value="failed">Failed to send</option>
-                  <option value="nowa">Not on WhatsApp</option>
-                  <option value="stuck6">Stuck &gt; 6 hours</option>
-                  <option value="unread24">Delivered, unread &gt; 24h</option>
-                </select>
-              </div>
-            </div>
-
-            <div className="enhanced-field">
-              <label htmlFor="wa-filter-doc-type">Document Type</label>
-              <div className="field-input-box">
-                <select
-                  id="wa-filter-doc-type"
-                  value={docFilter}
-                  onChange={(e) => onDocChange(e.target.value)}
-                  className="filter-control"
-                >
-                  <option value="">All Documents</option>
-                  {Object.entries(DOCUMENT_LABEL).map(([k, v]) => (
-                    <option key={k} value={k}>
-                      {v}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            <div className="enhanced-field">
-              <label htmlFor="wa-filter-trigger">Trigger Source</label>
-              <div className="field-input-box">
-                <select
-                  id="wa-filter-trigger"
-                  value={trigger}
-                  onChange={(e) => onTriggerChange(e.target.value)}
-                  className="filter-control"
-                >
-                  <option value="">All Triggers</option>
-                  {Object.entries(TRIGGER_LABEL).map(([k, v]) => (
-                    <option key={k} value={k}>
-                      {v}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            <div className="enhanced-field">
-              <label htmlFor="wa-filter-livemode">Delivery Mode</label>
-              <div className="field-input-box">
-                <select
-                  id="wa-filter-livemode"
-                  value={advFilters.liveMode}
-                  onChange={setAdv('liveMode')}
-                  className="filter-control"
-                >
-                  <option value="">All Modes</option>
-                  <option value="live">Live Mode Only (Real Patients)</option>
-                  <option value="test">Test Mode Only (Fixed Test Number)</option>
-                </select>
-              </div>
-            </div>
-
-            <div className="enhanced-field">
-              <label htmlFor="wa-filter-triggeredby">Triggered By / Staff</label>
-              <div className="field-input-box">
-                <input
-                  id="wa-filter-triggeredby"
-                  value={advFilters.triggeredBy}
-                  onChange={setAdv('triggeredBy')}
-                  placeholder="e.g. system, staff username"
-                  className="filter-control"
-                />
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Section 4: Period & Timing Window */}
-        <div className="filter-card-section">
-          <div className="section-header-flex">
-            <div className="section-title-tag">
-              <span className="tag-dot" />
-              <span>OP Period & Timing Window</span>
-            </div>
-
-            {/* Quick Range Presets */}
-            <div className="filter-presets-row">
-              <span className="preset-label-mini">Presets:</span>
-              <button
-                type="button"
-                className={`btn-preset-mini ${preset === 'today' ? 'is-active' : ''}`}
-                onClick={() => onPresetChange('today')}
-              >
-                Today
-              </button>
-              <button
-                type="button"
-                className={`btn-preset-mini ${preset === 'yesterday' ? 'is-active' : ''}`}
-                onClick={() => onPresetChange('yesterday')}
-              >
-                Yesterday
-              </button>
-              <button
-                type="button"
-                className={`btn-preset-mini ${preset === '7d' ? 'is-active' : ''}`}
-                onClick={() => onPresetChange('7d')}
-              >
-                Last 7 Days
-              </button>
-              <button
-                type="button"
-                className={`btn-preset-mini ${preset === '30d' ? 'is-active' : ''}`}
-                onClick={() => onPresetChange('30d')}
-              >
-                Last 30 Days
-              </button>
-              <button
-                type="button"
-                className={`btn-preset-mini ${preset === 'month' ? 'is-active' : ''}`}
-                onClick={() => onPresetChange('month')}
-              >
-                This Month
-              </button>
-            </div>
-          </div>
-
-          <div className="filter-input-grid">
-            <div className="enhanced-field">
-              <label>Date Filter Basis</label>
-              <div className="field-input-box">
-                <select
-                  value={basis}
-                  onChange={(e) => onBasisChange(e.target.value)}
-                  className="filter-control"
-                >
-                  <option value="report">Report Date (OP Visit Filing Date)</option>
-                  <option value="sent">Sent Date (Actual Send Timestamp)</option>
-                </select>
-              </div>
-            </div>
-
-            <div className="enhanced-field">
-              <label htmlFor="wa-filter-from">From Date</label>
-              <div className="field-input-box">
-                <input
-                  id="wa-filter-from"
-                  type="date"
-                  value={range.from}
-                  onChange={(e) => onRangeDateChange('from', e.target.value)}
-                  className="filter-control"
-                />
-              </div>
-            </div>
-
-            <div className="enhanced-field">
-              <label htmlFor="wa-filter-to">To Date</label>
-              <div className="field-input-box">
-                <input
-                  id="wa-filter-to"
-                  type="date"
-                  value={range.to}
-                  onChange={(e) => onRangeDateChange('to', e.target.value)}
-                  className="filter-control"
-                />
-              </div>
-            </div>
-
-            <div className="enhanced-field">
-              <label htmlFor="wa-filter-from-time">From Time (optional)</label>
-              <div className="field-input-box">
-                <input
-                  id="wa-filter-from-time"
-                  type="time"
-                  value={fromTime}
-                  onChange={(e) => onFromTimeChange(e.target.value)}
-                  className="filter-control"
-                />
-              </div>
-            </div>
-
-            <div className="enhanced-field">
-              <label htmlFor="wa-filter-to-time">To Time (optional)</label>
-              <div className="field-input-box">
-                <input
-                  id="wa-filter-to-time"
-                  type="time"
-                  value={toTime}
-                  onChange={(e) => onToTimeChange(e.target.value)}
-                  className="filter-control"
-                />
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Action Buttons Bar */}
-        <div className="enhanced-actions-bar">
-          <button type="submit" className="btn btn-primary btn-execute-search" disabled={loading}>
-            <SearchIcon size={18} />
-            <span>{loading ? 'Updating Analytics…' : 'Apply Filter & View Analytics'}</span>
-          </button>
-          <button type="button" className="btn btn-secondary btn-clear-filters" onClick={onClearAll}>
-            <RotateCcwIcon size={14} />
-            <span>Clear All Filters</span>
-          </button>
-          <button type="button" className="btn btn-secondary" onClick={onClose}>
-            <span>Close Advanced Panel</span>
-          </button>
-        </div>
-      </form>
-    </div>
   );
 }
 
@@ -1227,23 +834,11 @@ export default function AdminDashboard({ readOnly = false, navRequest, canExport
   const [fromTime, setFromTime] = useState('');
   const [toTime, setToTime] = useState('');
   const [custom, setCustom] = useState(() => presetRange('yesterday'));
-  const [filterMode, setFilterMode] = useState('quick'); // 'quick' | 'advanced'
   const [statuses, setStatuses] = useState([]);
   const [docFilter, setDocFilter] = useState('');
   const [trigger, setTrigger] = useState('');
   const [search, setSearch] = useState('');
   const [q, setQ] = useState('');
-  const [advFilters, setAdvFilters] = useState({
-    regNo: '',
-    patientName: '',
-    mobile: '',
-    department: '',
-    doctor: '',
-    visitType: '',
-    patientType: '',
-    liveMode: '',
-    triggeredBy: '',
-  });
   const [page, setPage] = useState(1);
   const [tableView, setTableView] = useState('patients'); // 'patients' | 'messages'
   const [patients, setPatients] = useState(null);
@@ -1269,79 +864,10 @@ export default function AdminDashboard({ readOnly = false, navRequest, canExport
   const lastStatus = useRef(new Map());
   const [changedRows, setChangedRows] = useState(new Set());
 
-  const activeAdvCount = useMemo(() => {
-    let n = 0;
-    if (advFilters.regNo?.trim()) n++;
-    if (advFilters.patientName?.trim()) n++;
-    if (advFilters.mobile?.trim()) n++;
-    if (advFilters.department?.trim()) n++;
-    if (advFilters.doctor?.trim()) n++;
-    if (advFilters.visitType?.trim()) n++;
-    if (advFilters.patientType?.trim()) n++;
-    if (advFilters.liveMode) n++;
-    if (advFilters.triggeredBy?.trim()) n++;
-    return n;
-  }, [advFilters]);
-
-  function clearAdvFilters() {
-    setAdvFilters({
-      regNo: '',
-      patientName: '',
-      mobile: '',
-      department: '',
-      doctor: '',
-      visitType: '',
-      patientType: '',
-      liveMode: '',
-      triggeredBy: '',
-    });
-  }
-
-  function clearAllFilters() {
-    setStatuses([]);
-    setDocFilter('');
-    setTrigger('');
-    setSearch('');
-    setQ('');
-    setFromTime('');
-    setToTime('');
-    clearAdvFilters();
-  }
-
-  function handlePresetSelect(p) {
-    const r = presetRange(p);
-    setPreset(p);
-    if (r) setCustom(r);
-  }
-
-  function handleRangeDateChange(field, val) {
-    setPreset('custom');
-    setCustom((cur) => ({ ...cur, [field]: val }));
-  }
-
   const range = preset === 'custom' ? custom : presetRange(preset);
   const params = useMemo(
-    () => ({
-      from: range.from,
-      to: range.to,
-      basis,
-      fromTime: fromTime || undefined,
-      toTime: toTime || undefined,
-      status: statuses.length ? statuses : undefined,
-      document: docFilter || undefined,
-      trigger: trigger || undefined,
-      q: q || undefined,
-      regNo: advFilters.regNo?.trim() || undefined,
-      patientName: advFilters.patientName?.trim() || undefined,
-      mobile: advFilters.mobile?.trim() || undefined,
-      department: advFilters.department?.trim() || undefined,
-      doctor: advFilters.doctor?.trim() || undefined,
-      visitType: advFilters.visitType?.trim() || undefined,
-      patientType: advFilters.patientType?.trim() || undefined,
-      liveMode: advFilters.liveMode || undefined,
-      triggeredBy: advFilters.triggeredBy?.trim() || undefined,
-    }),
-    [range.from, range.to, basis, fromTime, toTime, statuses, docFilter, trigger, q, advFilters],
+    () => ({ from: range.from, to: range.to, basis, fromTime, toTime, status: statuses, document: docFilter, trigger, q }),
+    [range.from, range.to, basis, fromTime, toTime, statuses, docFilter, trigger, q],
   );
 
   // "Open in WhatsApp Monitor" from Ask AI: take over its filters.
@@ -1359,20 +885,6 @@ export default function AdminDashboard({ readOnly = false, navRequest, canExport
     setDocFilter(m.document || '');
     setTrigger(m.trigger || '');
     setSearch(m.q || '');
-    if (m.regNo || m.patientName || m.department || m.doctor || m.liveMode) {
-      setAdvFilters((prev) => ({
-        ...prev,
-        regNo: m.regNo || prev.regNo,
-        patientName: m.patientName || prev.patientName,
-        mobile: m.mobile || prev.mobile,
-        department: m.department || prev.department,
-        doctor: m.doctor || prev.doctor,
-        visitType: m.visitType || prev.visitType,
-        patientType: m.patientType || prev.patientType,
-        liveMode: m.liveMode || prev.liveMode,
-        triggeredBy: m.triggeredBy || prev.triggeredBy,
-      }));
-    }
     if (m.tableView) setTableView(m.tableView === 'messages' ? 'messages' : 'patients');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [navRequest?.id]);
@@ -1391,15 +903,6 @@ export default function AdminDashboard({ readOnly = false, navRequest, canExport
         params.status?.length ? `status ${params.status.join(',')}` : '',
         params.document && `document ${params.document}`,
         params.trigger && `trigger ${params.trigger}`,
-        params.regNo && `UHID ${params.regNo}`,
-        params.patientName && `patient ${params.patientName}`,
-        params.mobile && `mobile ${params.mobile}`,
-        params.department && `dept ${params.department}`,
-        params.doctor && `doctor ${params.doctor}`,
-        params.visitType && `visit ${params.visitType}`,
-        params.patientType && `type ${params.patientType}`,
-        params.liveMode && `mode ${params.liveMode}`,
-        params.triggeredBy && `by ${params.triggeredBy}`,
         params.q && `search “${params.q}”`,
       ].filter(Boolean);
       track('filter_change', { screen: 'admin', details: { summary: parts.join(' · ') } });
@@ -1605,198 +1108,133 @@ export default function AdminDashboard({ readOnly = false, navRequest, canExport
         </div>
       </header>
 
-      {/* Mode Switcher: Quick Filters vs Advanced Filter */}
-      <div className="reports-mode-row wa-filter-mode-row">
-        <div className="tabs modern-tabs no-print">
+      {/* One filter row: scopes every tile, chart and the table below. */}
+      <div className="wa-filters">
+        <div className="wa-date-row">
+        <div className="wa-presets" role="group" aria-label="Date range">
+          {PRESETS.map((p) => (
+            <button key={p.id} type="button" className={preset === p.id ? 'is-on' : ''} onClick={() => setPreset(p.id)}>
+              {p.label}
+            </button>
+          ))}
+        </div>
+        <div className="wa-basis" role="radiogroup" aria-label="Dates by">
+          <span>Dates by</span>
           <button
             type="button"
-            className={`tab-btn ${filterMode === 'quick' ? 'active' : ''}`}
-            onClick={() => setFilterMode('quick')}
+            role="radio"
+            aria-checked={basis === 'report'}
+            className={basis === 'report' ? 'is-on' : ''}
+            onClick={() => chooseBasis('report')}
+            title="The OP patient's report date — the date the reports are filed under. Today = today's patients only."
           >
-            <ClockIcon size={16} />
-            <span>Quick Filters</span>
+            Report date
           </button>
           <button
             type="button"
-            className={`tab-btn ${filterMode === 'advanced' ? 'active' : ''}`}
-            onClick={() => setFilterMode('advanced')}
+            role="radio"
+            aria-checked={basis === 'sent'}
+            className={basis === 'sent' ? 'is-on' : ''}
+            onClick={() => chooseBasis('sent')}
+            title="When the WhatsApp message went out — includes earlier patients' reports sent or re-sent in this period."
           >
-            <FilterIcon size={16} />
-            <span>Advanced Filter</span>
-            {activeAdvCount > 0 && <span className="wa-chip-count is-active-badge">{activeAdvCount}</span>}
+            Sent date
           </button>
         </div>
-
-        {activeAdvCount > 0 && filterMode === 'quick' && (
-          <div className="wa-active-adv-banner no-print">
-            <span className="wa-active-tag">
-              <FilterIcon size={14} />
-              <span>{activeAdvCount} advanced filter{activeAdvCount === 1 ? '' : 's'} active</span>
-            </span>
+        <div className="wa-time" role="group" aria-label="Time of day">
+          <span>Time</span>
+          <input type="time" value={fromTime} onChange={(e) => setFromTime(e.target.value)} aria-label="From time" />
+          <span>to</span>
+          <input type="time" value={toTime} onChange={(e) => setToTime(e.target.value)} aria-label="To time" />
+          {(fromTime || toTime) && (
             <button
               type="button"
-              className="btn-panel-reset"
-              onClick={clearAdvFilters}
-              title="Clear all advanced filters"
+              className="wa-time-clear"
+              onClick={() => {
+                setFromTime('');
+                setToTime('');
+              }}
+              aria-label="Clear time"
+              title="All day"
             >
-              <RotateCcwIcon size={12} />
-              <span>Clear Advanced</span>
+              ×
             </button>
+          )}
+        </div>
+        </div>
+        {preset === 'custom' && (
+          <div className="wa-custom">
+            <input type="date" value={custom.from} max={custom.to} onChange={(e) => setCustom((c) => ({ ...c, from: e.target.value }))} aria-label="From" />
+            <span>to</span>
+            <input type="date" value={custom.to} min={custom.from} onChange={(e) => setCustom((c) => ({ ...c, to: e.target.value }))} aria-label="To" />
           </div>
         )}
-      </div>
-
-      {filterMode === 'advanced' ? (
-        <AdvancedMonitorFilter
-          advFilters={advFilters}
-          onAdvChange={setAdvFilters}
-          preset={preset}
-          onPresetChange={handlePresetSelect}
-          range={range}
-          onRangeDateChange={handleRangeDateChange}
-          basis={basis}
-          onBasisChange={chooseBasis}
-          fromTime={fromTime}
-          onFromTimeChange={setFromTime}
-          toTime={toTime}
-          onToTimeChange={setToTime}
-          status={statuses[0] || ''}
-          onStatusChange={(val) => setStatuses(val ? [val] : [])}
-          docFilter={docFilter}
-          onDocChange={setDocFilter}
-          trigger={trigger}
-          onTriggerChange={setTrigger}
-          search={search}
-          onSearchChange={setSearch}
-          onApply={() => load()}
-          onClearAll={clearAllFilters}
-          onClose={() => setFilterMode('quick')}
-          loading={loading}
-        />
-      ) : (
-        <div className="wa-filters">
-          <div className="wa-date-row">
-          <div className="wa-presets" role="group" aria-label="Date range">
-            {PRESETS.map((p) => (
-              <button key={p.id} type="button" className={preset === p.id ? 'is-on' : ''} onClick={() => setPreset(p.id)}>
-                {p.label}
-              </button>
+        <div className="wa-filter-row">
+          <div className="wa-status-chips" role="group" aria-label="Status">
+            {CHIP_ORDER.map((s) => (
+                <button key={s} type="button" className={`wa-chip ${statuses.includes(s) ? 'is-on' : ''}`} onClick={() => toggleStatus(s)} aria-pressed={statuses.includes(s)}>
+                  <StatusIcon status={s} size={14} />
+                  {STATUS[s].label}
+                  <span className="wa-chip-count">{s === 'nowa' ? summary?.notOnWhatsApp?.messages ?? 0 : s === 'failed' ? summary?.failedToSend ?? 0 : counts[s] ?? 0}</span>
+                </button>
+              ))}
+            {statuses
+              .filter((st) => SPECIAL_FILTER_LABEL[st])
+              .map((st) => (
+                <button key={st} type="button" className="wa-chip is-on" onClick={() => toggleStatus(st)} title="Remove this filter">
+                  {SPECIAL_FILTER_LABEL[st]} ×
+                </button>
+              ))}
+          </div>
+          <select value={docFilter} onChange={(e) => setDocFilter(e.target.value)} aria-label="Document">
+            <option value="">All documents</option>
+            {Object.entries(DOCUMENT_LABEL).map(([k, v]) => (
+              <option key={k} value={k}>
+                {v}
+              </option>
             ))}
-          </div>
-          <div className="wa-basis" role="radiogroup" aria-label="Dates by">
-            <span>Dates by</span>
+          </select>
+          <select value={trigger} onChange={(e) => setTrigger(e.target.value)} aria-label="Trigger">
+            <option value="">All triggers</option>
+            {Object.entries(TRIGGER_LABEL).map(([k, v]) => (
+              <option key={k} value={k}>
+                {v}
+              </option>
+            ))}
+          </select>
+          <label className="wa-search">
+            <SearchIcon size={15} />
+            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Patient, UHID, number or staff" />
+          </label>
+          {(statuses.length > 0 || docFilter || trigger || search || fromTime || toTime) && (
             <button
               type="button"
-              role="radio"
-              aria-checked={basis === 'report'}
-              className={basis === 'report' ? 'is-on' : ''}
-              onClick={() => chooseBasis('report')}
-              title="The OP patient's report date — the date the reports are filed under. Today = today's patients only."
+              className="wa-clear"
+              onClick={() => {
+                setStatuses([]);
+                setDocFilter('');
+                setTrigger('');
+                setSearch('');
+                setFromTime('');
+                setToTime('');
+              }}
             >
-              Report date
+              Clear filters
             </button>
-            <button
-              type="button"
-              role="radio"
-              aria-checked={basis === 'sent'}
-              className={basis === 'sent' ? 'is-on' : ''}
-              onClick={() => chooseBasis('sent')}
-              title="When the WhatsApp message went out — includes earlier patients' reports sent or re-sent in this period."
-            >
-              Sent date
-            </button>
-          </div>
-          <div className="wa-time" role="group" aria-label="Time of day">
-            <span>Time</span>
-            <input type="time" value={fromTime} onChange={(e) => setFromTime(e.target.value)} aria-label="From time" />
-            <span>to</span>
-            <input type="time" value={toTime} onChange={(e) => setToTime(e.target.value)} aria-label="To time" />
-            {(fromTime || toTime) && (
-              <button
-                type="button"
-                className="wa-time-clear"
-                onClick={() => {
-                  setFromTime('');
-                  setToTime('');
-                }}
-                aria-label="Clear time"
-                title="All day"
-              >
-                ×
-              </button>
-            )}
-          </div>
-          </div>
-          {preset === 'custom' && (
-            <div className="wa-custom">
-              <input type="date" value={custom.from} max={custom.to} onChange={(e) => setCustom((c) => ({ ...c, from: e.target.value }))} aria-label="From" />
-              <span>to</span>
-              <input type="date" value={custom.to} min={custom.from} onChange={(e) => setCustom((c) => ({ ...c, to: e.target.value }))} aria-label="To" />
-            </div>
           )}
-          <div className="wa-filter-row">
-            <div className="wa-status-chips" role="group" aria-label="Status">
-              {CHIP_ORDER.map((s) => (
-                  <button key={s} type="button" className={`wa-chip ${statuses.includes(s) ? 'is-on' : ''}`} onClick={() => toggleStatus(s)} aria-pressed={statuses.includes(s)}>
-                    <StatusIcon status={s} size={14} />
-                    {STATUS[s].label}
-                    <span className="wa-chip-count">{s === 'nowa' ? summary?.notOnWhatsApp?.messages ?? 0 : s === 'failed' ? summary?.failedToSend ?? 0 : counts[s] ?? 0}</span>
-                  </button>
-                ))}
-              {statuses
-                .filter((st) => SPECIAL_FILTER_LABEL[st])
-                .map((st) => (
-                  <button key={st} type="button" className="wa-chip is-on" onClick={() => toggleStatus(st)} title="Remove this filter">
-                    {SPECIAL_FILTER_LABEL[st]} ×
-                  </button>
-                ))}
-            </div>
-            <select value={docFilter} onChange={(e) => setDocFilter(e.target.value)} aria-label="Document">
-              <option value="">All documents</option>
-              {Object.entries(DOCUMENT_LABEL).map(([k, v]) => (
-                <option key={k} value={k}>
-                  {v}
-                </option>
-              ))}
-            </select>
-            <select value={trigger} onChange={(e) => setTrigger(e.target.value)} aria-label="Trigger">
-              <option value="">All triggers</option>
-              {Object.entries(TRIGGER_LABEL).map(([k, v]) => (
-                <option key={k} value={k}>
-                  {v}
-                </option>
-              ))}
-            </select>
-            <label className="wa-search">
-              <SearchIcon size={15} />
-              <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Patient, UHID, number or staff" />
-            </label>
-            {(statuses.length > 0 || docFilter || trigger || search || fromTime || toTime || activeAdvCount > 0) && (
-              <button
-                type="button"
-                className="wa-clear"
-                onClick={clearAllFilters}
-              >
-                Clear filters
-              </button>
-            )}
-          </div>
-          <div className="wa-range-note">
-            {basis === 'report' ? 'OP patients ' : 'Messages sent '}
-            <b>
-              {range.from === range.to ? dmy(range.from) : `${dmy(range.from)} to ${dmy(range.to)}`}
-              {(fromTime || toTime) && `, ${fromTime || '00:00'}–${toTime || '23:59'}`}
-            </b>
-            {summary &&
-              (basis === 'report'
-                ? ` · ${summary.patients} patient${summary.patients === 1 ? '' : 's'} · ${summary.total} message${summary.total === 1 ? '' : 's'}`
-                : ` · ${summary.total} message${summary.total === 1 ? '' : 's'}${summary.patients ? ` · ${summary.patients} patient${summary.patients === 1 ? '' : 's'}` : ''}`)}
-            {activeAdvCount > 0 && (
-              <span className="wa-filter-badge-sub"> · {activeAdvCount} advanced filter{activeAdvCount === 1 ? '' : 's'} active</span>
-            )}
-          </div>
         </div>
-      )}
+        <div className="wa-range-note">
+          {basis === 'report' ? 'OP patients ' : 'Messages sent '}
+          <b>
+            {range.from === range.to ? dmy(range.from) : `${dmy(range.from)} to ${dmy(range.to)}`}
+            {(fromTime || toTime) && `, ${fromTime || '00:00'}–${toTime || '23:59'}`}
+          </b>
+          {summary &&
+            (basis === 'report'
+              ? ` · ${summary.patients} patient${summary.patients === 1 ? '' : 's'} · ${summary.total} message${summary.total === 1 ? '' : 's'}`
+              : ` · ${summary.total} message${summary.total === 1 ? '' : 's'}${summary.patients ? ` · ${summary.patients} patient${summary.patients === 1 ? '' : 's'}` : ''}`)}
+        </div>
+      </div>
 
       {error && (
         <div className="lock-error wa-error" role="alert">
@@ -1834,7 +1272,11 @@ export default function AdminDashboard({ readOnly = false, navRequest, canExport
             label="Failed to send"
             icon={<StatusIcon status="failed" size={15} />}
             value={summary?.failedToSend}
-            sub={`${summary?.retrying ? `${summary.retrying} retrying · ` : ''}every ${summary?.retryPolicy?.hours || 6} h for ${summary?.retryPolicy?.days || 3} days`}
+            sub={
+              summary?.retryPolicy?.enabled
+                ? `${summary?.retrying ? `${summary.retrying} retrying · ` : ''}every ${summary?.retryPolicy?.hours || 6} h for ${summary?.retryPolicy?.days || 3} days`
+                : 'Automatic retries off'
+            }
             tone={summary?.failedToSend ? 'critical' : undefined}
             trend={trendOf(['failed'])}
           />
@@ -1842,16 +1284,20 @@ export default function AdminDashboard({ readOnly = false, navRequest, canExport
             label="Not on WhatsApp"
             icon={<StatusIcon status="nowa" size={15} />}
             value={summary?.notOnWhatsApp?.messages}
-            sub={`${summary?.notOnWhatsApp?.numbers || 0} number${summary?.notOnWhatsApp?.numbers === 1 ? '' : 's'} · retried every ${summary?.retryPolicy?.hours || 6} h for ${summary?.retryPolicy?.days || 3} days`}
+            sub={
+              summary?.retryPolicy?.enabled
+                ? `${summary?.notOnWhatsApp?.numbers || 0} number${summary?.notOnWhatsApp?.numbers === 1 ? '' : 's'} · retried every ${summary?.retryPolicy?.hours || 6} h for ${summary?.retryPolicy?.days || 3} days`
+                : `${summary?.notOnWhatsApp?.numbers || 0} number${summary?.notOnWhatsApp?.numbers === 1 ? '' : 's'} · automatic retries off`
+            }
             tone={summary?.notOnWhatsApp?.messages ? 'critical' : undefined}
             trend={trendOf(['nowa'])}
           />
         </div>
 
         <div className="wa-grid">
-          <WatiCard info={wati} now={now} readOnly={readOnly} />
+          <WatiCard info={wati} now={now} readOnly={readOnly} retryEnabled={Boolean(summary?.retryPolicy?.enabled)} />
           <CoverageCard coverage={insights?.coverage} liveEnabled={insights?.liveEnabled} range={range} />
-          <AttentionCard attention={insights?.attention} onShow={showAttention} />
+          <AttentionCard attention={insights?.attention} onShow={showAttention} retryEnabled={Boolean(summary?.retryPolicy?.enabled)} />
 
           <ChartCard
             className="wa-span-2"
@@ -2242,7 +1688,7 @@ export default function AdminDashboard({ readOnly = false, navRequest, canExport
                       </td>
                       <td>
                         <div className="wa-cell-main">{m.patientName || '—'}</div>
-                        <div className="wa-cell-sub">{[m.regNo, m.reportDate && dmy(m.reportDate), m.department, m.doctor].filter(Boolean).join(' · ') || (m.imported ? 'Imported from WATI' : '')}</div>
+                        <div className="wa-cell-sub">{m.regNo || (m.imported ? 'Imported from WATI' : '')}</div>
                       </td>
                       <td>{m.documentLabel || DOCUMENT_LABEL[m.document]}</td>
                       <td className="wa-mono">
@@ -2281,7 +1727,7 @@ export default function AdminDashboard({ readOnly = false, navRequest, canExport
         </section>
       </div>
 
-      {openId && <MessageDrawer id={openId} onClose={() => setOpenId(null)} onChanged={() => load(true)} readOnly={readOnly} />}
+      {openId && <MessageDrawer id={openId} onClose={() => setOpenId(null)} onChanged={() => load(true)} readOnly={readOnly} retryEnabled={Boolean(summary?.retryPolicy?.enabled)} />}
     </div>
   );
 }

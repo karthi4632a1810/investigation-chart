@@ -136,11 +136,14 @@ export async function sendLookupWhatsApp({ day, lookupId, toNumber, name, id, tr
   if (!checked.ok) throw httpError(checked.error);
   const settings = await getWatiSettings();
   const clean = cleanLookupId(id);
+  const fileName = whatsappFileName('Lab-Report', clean);
   const sent = await sendInvestigationReportWhatsApp({
     toNumber: checked.digits,
     name: name || 'Patient',
     note: documentLine('Lab Report', settings.secondParam),
-    pdfUrl: await whatsappPdfUrl(key, whatsappFileName('Lab-Report', clean)),
+    pdfUrl: await whatsappPdfUrl(key, fileName),
+    objectKey: key,
+    fileName,
     template: settings.labReportTemplate,
     log: {
       trigger: 'share',

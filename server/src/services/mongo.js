@@ -11,6 +11,12 @@ const MONGO_URI = process.env.MONGO_URI || 'mongodb://localhost:3021';
 const MONGO_DB = process.env.MONGO_DB || 'op-lab-reports';
 
 let clientPromise = null;
+let testCollectionFactory = null;
+
+/** Test hook to run service tests without a live Mongo server. */
+export function setMongoCollectionFactoryForTest(fn) {
+  testCollectionFactory = fn || null;
+}
 
 async function getClient() {
   if (!clientPromise) {
@@ -24,6 +30,7 @@ async function getClient() {
 }
 
 export async function getMongoCollection(name) {
+  if (testCollectionFactory) return testCollectionFactory(name);
   const client = await getClient();
   return client.db(MONGO_DB).collection(name);
 }

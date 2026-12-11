@@ -62,6 +62,20 @@ export const config = {
     sendEnabled: parseOptionalBool(process.env.WATI_SEND_ENABLED),
     testMode: parseOptionalBool(process.env.WATI_TEST_MODE),
   },
+  // Self-hosted WAHA (Core, WEBJS engine) failover when WATI hits 429 / quota limit
+  waha: {
+    baseUrl: (firstNonEmpty(process.env.WAHA_BASE_URL) || 'http://179.67.196.81:2007').replace(/\/+$/, ''),
+    apiKey: firstNonEmpty(process.env.WAHA_API_KEY),
+    session: firstNonEmpty(process.env.WAHA_SESSION) || 'tenant_mapims',
+    webhookSecret: firstNonEmpty(process.env.WAHA_WEBHOOK_SECRET),
+    checkExists: parseOptionalBool(process.env.WAHA_CHECK_EXISTS) ?? true,
+    failoverEnabled: parseOptionalBool(process.env.WAHA_FAILOVER_ENABLED),
+    preferPdfBase64: parseOptionalBool(process.env.WAHA_PDF_BASE64) ?? true,
+    sendDelayMs: (() => {
+      const n = Number(process.env.WAHA_SEND_DELAY_MS);
+      return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 2000;
+    })(),
+  },
   // Used by Ask AI assistantService.js as Gemini fallback if enabled
   gemini: {
     apiKey: process.env.GEMINI_API_KEY,

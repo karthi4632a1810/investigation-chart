@@ -85,9 +85,11 @@ export function whatsappLinkInfo() {
 
 /** Secret part of the WATI webhook URL (set WATI_WEBHOOK_KEY to choose it). */
 export function webhookKey() {
-  return process.env.WATI_WEBHOOK_KEY || sign('wati-webhook').slice(0, 32);
+  const configured = String(process.env.WATI_WEBHOOK_KEY || '').trim();
+  return configured || sign('wati-webhook').slice(0, 32);
 }
 
 export function isWebhookKey(key) {
-  return safeEqual(key, webhookKey());
+  const candidate = String(key || '').trim();
+  return Boolean(candidate) && safeEqual(candidate, webhookKey());
 }

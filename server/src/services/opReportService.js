@@ -20,6 +20,7 @@ import { pdfExists, reportObjectKey, getPdfPresignedUrl } from './storageService
 import { getMongoCollection } from './mongo.js';
 import { getWatiSettings } from './watiSettingsService.js';
 import { sendInvestigationReportWhatsApp, documentLine, toWatiNumber } from './watiService.js';
+import { isWahaFailoverAvailable } from './wahaService.js';
 import { watiPausedUntil } from './watiBudget.js';
 import { RATE_LIMITED } from './whatsappLogService.js';
 import { hasPublicMinioEndpoint, PUBLIC_BASE_URL, whatsappFileName, whatsappPdfUrl } from './publicLinkService.js';
@@ -355,10 +356,11 @@ export async function sendReportsWhatsApp({ dateFolder, regNo, toNumber, name, n
       return result;
     }
     const activeTemplate = template || (await getWatiSettings()).labReportTemplate;
+    const fileName = whatsappFileName(doc.label, regNo);
     const pdfUrls = await resolveWhatsappReportUrls(dateFolder, regNo, {
       record: ensured?.record || null,
       objectKey: key,
-      fileName: whatsappFileName(doc.label, regNo),
+      fileName,
     });
     for (const pdfUrl of pdfUrls) {
       await sendInvestigationReportWhatsApp({
@@ -366,6 +368,8 @@ export async function sendReportsWhatsApp({ dateFolder, regNo, toNumber, name, n
         name,
         note: documentLine(doc.label, note),
         pdfUrl,
+        objectKey: key,
+        fileName,
         template: activeTemplate,
         log: log && {
           ...log,
@@ -458,7 +462,7 @@ export async function sendUnsentReportsWhatsApp(dateFolder, { triggeredBy = 'sta
 
       async function worker() {
         while (cursor < targets.length && !job.stoppedReason) {
-          if (watiPausedUntil()) {
+          if (watiPausedUntil() && !isWahaFailoverAvailable()) {
             job.stoppedReason = 'WATI API usage limit reached — remaining reports can be sent later';
             break;
           }
@@ -482,9 +486,6 @@ export async function sendUnsentReportsWhatsApp(dateFolder, { triggeredBy = 'sta
               triggeredBy,
               patientName: rec.name || '',
               department: rec.department || '',
-              doctor: rec.doctor || '',
-              visitType: rec.visitType || '',
-              patientType: rec.patientType || '',
               liveMode: true,
             },
           });
@@ -502,7 +503,7 @@ export async function sendUnsentReportsWhatsApp(dateFolder, { triggeredBy = 'sta
               { date: dateFolder, regNo: rec.regNo },
               { $set: { whatsappStatus: 'failed', whatsappError: errMsg } },
             );
-            if (RATE_LIMITED.test(errMsg)) {
+            if (RATE_LIMITED.test(errMsg) && !isWahaFailoverAvailable()) {
               job.stoppedReason = 'WATI API usage limit reached — remaining reports can be sent later';
               break;
             }
@@ -512,7 +513,8 @@ export async function sendUnsentReportsWhatsApp(dateFolder, { triggeredBy = 'sta
         }
       }
 
-      await Promise.all(Array.from({ length: Math.min(concurrency, targets.length) }, worker));
+      const workerCount = watiPausedUntil() && isWahaFailoverAvailable() ? 1 : Math.min(concurrency, targets.length);
+      await Promise.all(Array.from({ length: workerCount }, worker));
     } catch (error) {
       job.stoppedReason = error.message || 'Bulk send interrupted';
       console.error(`[op-reports] bulk WhatsApp send failed for ${dateFolder}: ${error.message}`);
@@ -838,12 +840,7 @@ export async function processOpDate(dateFolder, { force = false } = {}) {
               template: watiSettings.labReportTemplate,
               log: {
                 trigger: 'auto',
-                triggeredBy: 'system',
-                patientName: p.recordFields.name || '',
-                department: p.recordFields.department || '',
-                doctor: p.recordFields.doctor || '',
-                visitType: p.recordFields.visitType || '',
-                patientType: p.recordFields.patientType || '',
+                patientName: p.recordFields.name,
                 template: watiSettings.labReportTemplate,
                 liveMode: true,
               },

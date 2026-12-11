@@ -49,18 +49,20 @@ export const SETTINGS = [
   // WhatsApp sending
   { key: 'whatsapp.autoSend', section: 'whatsapp', type: 'bool', default: true, envBool: 'WATI_SEND_ENABLED', label: 'Send automatically in Live mode', help: 'In Live mode each patient’s reports go out as soon as they are made. Off: Live mode only affects the WhatsApp button (staff send by hand).' },
   { key: 'whatsapp.linkDays', section: 'whatsapp', type: 'number', min: 1, max: 7, step: 1, unit: 'days', default: 2, env: 'WHATSAPP_LINK_DAYS', label: 'PDF link in the message works for', help: 'WhatsApp saves the file on the phone when it arrives; the link matters for opening it from WATI’s inbox later.' },
+  { key: 'waha.failover', section: 'whatsapp', type: 'bool', default: true, envBool: 'WAHA_FAILOVER_ENABLED', public: true, label: 'Use self-hosted WAHA failsafe when WATI hits API limit', help: 'When WATI returns 429 (API usage limit exceeded) or is paused, automatically send the PDF and same template text via your self-hosted WAHA session.' },
+  { key: 'waha.checkExists', section: 'whatsapp', type: 'bool', default: true, envBool: 'WAHA_CHECK_EXISTS', label: 'WAHA: check WhatsApp registration before sending', help: 'Checks /api/contacts/check-exists before sending via WAHA so numbers without WhatsApp are skipped cleanly.' },
 
-  // Retries
-  { key: 'retry.enabled', section: 'retry', type: 'bool', default: true, public: true, label: 'Retry failed reports automatically', help: 'Off: failed reports wait for someone to press Retry in the WhatsApp Monitor.' },
-  { key: 'retry.notOnWhatsApp', section: 'retry', type: 'bool', default: true, public: true, label: 'Also retry “Not on WhatsApp”', help: 'Staff have seen these go through on a retry — the phone was off or out of data.' },
+  // Retries (off by default to protect WATI monthly API quota; manual Retry in Monitor remains available)
+  { key: 'retry.enabled', section: 'retry', type: 'bool', default: false, envBool: 'WHATSAPP_RETRY_ENABLED', public: true, label: 'Retry failed reports automatically', help: 'Off: failed reports wait for someone to press Retry in the WhatsApp Monitor.' },
+  { key: 'retry.notOnWhatsApp', section: 'retry', type: 'bool', default: false, envBool: 'WHATSAPP_RETRY_NOT_ON_WHATSAPP', public: true, label: 'Also retry “Not on WhatsApp”', help: 'Staff have seen these go through on a retry — the phone was off or out of data.' },
   { key: 'retry.everyHours', section: 'retry', type: 'number', min: 1, max: 24, step: 1, unit: 'hours', default: 6, env: 'WHATSAPP_RETRY_HOURS', public: true, label: 'Retry every', help: '6 hours = 4 tries a day.' },
   { key: 'retry.forDays', section: 'retry', type: 'number', min: 1, max: 7, step: 1, unit: 'days', default: 3, env: 'WHATSAPP_RETRY_DAYS', public: true, label: 'Keep retrying for', help: 'Counted from the first send.' },
   { key: 'retry.quickMinutes', section: 'retry', type: 'number', min: 0, max: 120, step: 5, unit: 'min', default: 15, public: true, label: 'Quick first retry after', help: 'For a plain failure (network, WATI busy) — one fast retry before the hourly rhythm. 0 = no quick retry.' },
   { key: 'retry.dailyCap', section: 'retry', type: 'number', min: 0, max: 5000, step: 50, unit: 'tries / day', default: 300, env: 'WATI_RETRY_CALLS_PER_DAY', label: 'Most automatic tries a day', help: 'A safety cap so retries can never use up WATI’s monthly quota. Retry by hand is never limited.' },
 
-  // WATI
-  { key: 'wati.statusPolling', section: 'wati', type: 'bool', default: true, envBool: 'WATI_STATUS_POLL', label: 'Ask WATI for delivered / read ticks', help: 'Not needed once the WATI webhook is connected (it then stops by itself). Off saves quota but ticks only arrive by webhook.' },
-  { key: 'wati.statusChecksPerDay', section: 'wati', type: 'number', min: 0, max: 2000, step: 10, unit: 'calls / day', default: 100, env: 'WATI_STATUS_CHECKS_PER_DAY', label: 'Most status checks a day', help: 'Each message is checked 3 times (30 min, 6 h, 24 h after sending), within this allowance.' },
+  // WATI (status polling off by default — rely on WATI webhook so zero API calls are spent checking delivery/read)
+  { key: 'wati.statusPolling', section: 'wati', type: 'bool', default: false, envBool: 'WATI_STATUS_POLL', label: 'Ask WATI for delivered / read ticks', help: 'Not needed once the WATI webhook is connected (it then stops by itself). Off saves quota and relies on webhook.' },
+  { key: 'wati.statusChecksPerDay', section: 'wati', type: 'number', min: 0, max: 2000, step: 10, unit: 'calls / day', default: 0, env: 'WATI_STATUS_CHECKS_PER_DAY', label: 'Most status checks a day', help: 'Each message is checked 3 times (30 min, 6 h, 24 h after sending), within this allowance.' },
 
   // OP lab automation
   { key: 'opReports.autoCheck', section: 'opReports', type: 'bool', default: true, label: 'Check the EMR for OP lab orders automatically', help: 'Off pauses the automation — no new reports until it’s on again (Check Now still works).' },
@@ -167,6 +169,64 @@ function flatten(obj, prefix = '', out = {}) {
     else out[key] = v;
   }
   return out;
+}
+
+const QUOTA_SAFE_MIGRATION_FLAG = { _id: 'wati_quota_safety_v1' };
+
+/**
+ * One-time migration on upgrade: ensures automatic retries and WATI status
+ * polling are turned off in Mongo (even if an earlier deployment saved `true`),
+ * and clears any queued automatic retries. Admins can still re-enable in
+ * Master Settings later if needed.
+ */
+export async function ensureWatiQuotaSafeDefaults() {
+  try {
+    const flags = await getMongoCollection('app_flags');
+    if (await flags.findOne(QUOTA_SAFE_MIGRATION_FLAG)) return false;
+
+    const now = new Date();
+    const c = await getMongoCollection(COLLECTION);
+    await c.updateOne(
+      { _id: DOC_ID },
+      {
+        $set: {
+          'values.retry.enabled': false,
+          'values.retry.notOnWhatsApp': false,
+          'values.wati.statusPolling': false,
+          'values.wati.statusChecksPerDay': 0,
+          updatedAt: now,
+          updatedBy: 'system',
+        },
+        $push: {
+          history: {
+            $each: [
+              { key: 'retry.enabled', label: 'Retry failed reports automatically', from: 'previous', to: 'off (quota protection)', at: now, by: 'system' },
+              { key: 'wati.statusPolling', label: 'Ask WATI for delivered / read ticks', from: 'previous', to: 'off (webhook-only)', at: now, by: 'system' },
+            ],
+            $slice: -HISTORY_KEEP,
+          },
+        },
+      },
+      { upsert: true },
+    );
+
+    const wa = await getMongoCollection('whatsapp_messages');
+    const cleared = await wa.updateMany(
+      { status: 'failed', nextRetryAt: { $ne: null } },
+      { $set: { nextRetryAt: null, autoRetry: false } },
+    );
+
+    await flags.updateOne(
+      QUOTA_SAFE_MIGRATION_FLAG,
+      { $set: { at: now, clearedRetries: cleared.modifiedCount || 0 } },
+      { upsert: true },
+    );
+    await loadSettings();
+    return true;
+  } catch (error) {
+    console.warn(`[settings] quota-safe migration skipped: ${error.message}`);
+    return false;
+  }
 }
 
 export async function loadSettings() {

@@ -18,9 +18,9 @@ import { pdfExists, reportObjectKey } from './storageService.js';
 import { DOCUMENT_TEMPLATES, documentLine, sendInvestigationReportWhatsApp, toWatiNumber } from './watiService.js';
 import { countRetry, retryCallsLeftToday, retryCallsPerDay, watiPausedUntil } from './watiBudget.js';
 import { retryEveryMs } from './whatsappLogService.js';
-import { setting } from './appSettingsService.js';
+import { setting, onSettingsChange } from './appSettingsService.js';
 import { getWatiSettings } from './watiSettingsService.js';
-import { dueRetries, getWhatsappRecord } from './whatsappLogService.js';
+import { clearPendingRetries, dueRetries, getWhatsappRecord } from './whatsappLogService.js';
 
 const RETRY_CHECK_MS = 60 * 1000;
 const LABELS = { lab: 'Lab Report' };
@@ -50,16 +50,19 @@ export async function retryWhatsAppMessage(id, { auto = false, triggeredBy } = {
   }
 
   const settings = await getWatiSettings();
+  const fileName = whatsappFileName(LABELS[doc.document], doc.regNo);
   const [pdfUrl] = await resolveWhatsappReportUrls(doc.reportDate, doc.regNo, {
     record: ensured?.record || null,
     objectKey: key,
-    fileName: whatsappFileName(LABELS[doc.document], doc.regNo),
+    fileName,
   });
   await sendInvestigationReportWhatsApp({
     toNumber: targetNumber,
     name: doc.patientName || doc.regNo,
     note: documentLine(LABELS[doc.document], settings.secondParam),
     pdfUrl,
+    objectKey: key,
+    fileName,
     template: doc.template && DOCUMENT_TEMPLATES[doc.template] ? doc.template : settings.labReportTemplate,
     log: { existingId: id, auto, triggeredBy: auto ? 'system' : triggeredBy, toNumber: targetNumber },
   });
@@ -74,7 +77,7 @@ async function postpone(record) {
   await (await getMongoCollection('whatsapp_messages')).updateOne({ _id: record._id }, { $set: { nextRetryAt: new Date(Date.now() + retryEveryMs()) } });
 }
 
-async function runDueRetries() {
+export async function runDueRetries() {
   // While WATI answers 429 every retry would just fail again and spend quota.
   // Retries off, or read-only mode (Master Settings): nothing goes out.
   if (running || watiPausedUntil() || !setting('retry.enabled') || setting('maintenance.readOnly')) return;
@@ -124,5 +127,13 @@ async function runDueRetries() {
 }
 
 export function startWhatsAppRetryWorker() {
+  if (!setting('retry.enabled')) {
+    clearPendingRetries().catch(() => {});
+    console.log('[whatsapp] automatic retry system is off');
+  }
+  onSettingsChange((changes) => {
+    const toggledOff = changes?.some((c) => c.key === 'retry.enabled' && c.to?.startsWith('off'));
+    if (toggledOff) clearPendingRetries().catch(() => {});
+  });
   setInterval(() => runDueRetries().catch(() => {}), RETRY_CHECK_MS).unref?.();
 }

@@ -729,7 +729,7 @@ export default function MasterSettings({ onNavigate, onSaved }) {
       icon: RotateCcwIcon,
       title: 'Retries',
       value: saved['retry.enabled'] ? `Every ${saved['retry.everyHours']} h · ${plural(saved['retry.forDays'], 'day')}` : 'Off',
-      sub: live.retries ? `${plural(live.retries.waiting, 'report')} waiting` : '',
+      sub: saved['retry.enabled'] ? (live.retries ? `${plural(live.retries.waiting, 'report')} waiting` : '') : 'Automatic retries disabled',
       tone: saved['retry.enabled'] ? 'ok' : 'warn',
     },
     {

@@ -66,6 +66,7 @@ function SavedTick({ show }) {
 
 export default function WatiSettings({ readOnly = false, appSettings = {}, isSuperAdmin = false, onNavigate, onAppSettingsChange }) {
   const [settings, setSettings] = useState(null);
+  const [waha, setWaha] = useState(null);
   const [fixedNumberInput, setFixedNumberInput] = useState('');
   const [secondParamInput, setSecondParamInput] = useState('');
   const [usePdfTemplate, setUsePdfTemplate] = useState(Boolean(appSettings['opReports.usePdfTemplate']));
@@ -83,6 +84,7 @@ export default function WatiSettings({ readOnly = false, appSettings = {}, isSup
     fetchWatiSettings()
       .then((s) => {
         setSettings(s);
+        setWaha(s.waha || null);
         setFixedNumberInput(s.fixedNumber || '');
         setSecondParamInput((s.secondParam || '').trim());
       })
@@ -490,6 +492,12 @@ export default function WatiSettings({ readOnly = false, appSettings = {}, isSup
             <li>
               PDF format: <code>{usePdfTemplate ? 'Custom colourful template PDF' : 'Original EMR hospital PDF'}</code>
               {usePdfTemplate ? ' (Use PDF template is ON).' : ' (Use PDF template is OFF).'}
+            </li>
+            <li>
+              WAHA failsafe:{' '}
+              {waha?.configured
+                ? `${waha.failoverEnabled ? 'Active' : 'Off'} (session ${waha.session}: ${waha.status || 'UNKNOWN'}) — uses the same template header, body, footer and PDF attachment automatically if WATI hits 429.`
+                : 'Not configured (set WAHA_API_KEY in .env to enable automatic 429 failsafe).'}
             </li>
           </ul>
         </aside>
