@@ -170,11 +170,25 @@ async function wahaCall(method, apiPath, body, { timeoutMs = 20_000, retryTransi
   throw new Error('WAHA call failed');
 }
 
+/**
+ * Gap between two WAHA messages. One a minute is the safe rate for a normal
+ * WhatsApp number, even when many patients are due at the same time — it never
+ * fires in bursts. WAHA_SEND_DELAY_MS overrides it (the tests set it to 0).
+ */
+function sendIntervalMs() {
+  if (config.waha.sendDelayMs !== null) return config.waha.sendDelayMs;
+  const seconds = Number(setting('waha.sendIntervalSeconds'));
+  return Math.max(60, Number.isFinite(seconds) ? seconds : 60) * 1000;
+}
+
 function enqueuePacedSend(fn) {
   const run = async () => {
-    const baseDelay = config.waha.sendDelayMs;
+    const baseDelay = sendIntervalMs();
     if (baseDelay > 0 && lastSendFinishedAt > 0) {
-      const jitter = Math.floor(Math.random() * Math.min(1500, Math.max(250, baseDelay)));
+      // Up to 10 s of random slack on the one-a-minute rate, so the gap never
+      // looks machine-regular to WhatsApp.
+      const maxJitter = baseDelay >= 30_000 ? 10_000 : Math.min(1500, Math.max(250, baseDelay));
+      const jitter = Math.floor(Math.random() * maxJitter);
       const targetWait = baseDelay + jitter;
       const elapsed = Date.now() - lastSendFinishedAt;
       if (elapsed < targetWait) await sleep(targetWait - elapsed);

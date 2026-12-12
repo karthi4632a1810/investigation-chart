@@ -49,6 +49,7 @@ function show(def, v) {
   if (def.type === 'bool') return v ? 'On' : 'Off';
   if (def.type === 'text') return v ? `“${v.length > 50 ? `${v.slice(0, 50)}…` : v}”` : 'empty';
   if (def.key === 'notice.tone') return TONES[v] || v;
+  if (def.labels) return def.labels[v] || v;
   return withUnit(v, def.unit);
 }
 
@@ -164,7 +165,7 @@ function SelectField({ def, value, onChange }) {
       {def.options.map((o) => (
         <button key={o} type="button" role="radio" aria-checked={value === o} className={value === o ? 'is-on' : ''} onClick={() => onChange(o)}>
           {def.key === 'notice.tone' && <i className={`ms-tone-dot is-${o}`} />}
-          {def.key === 'notice.tone' ? TONES[o] : withUnit(o, def.unit)}
+          {def.key === 'notice.tone' ? TONES[o] : def.labels?.[o] || withUnit(o, def.unit)}
         </button>
       ))}
     </div>

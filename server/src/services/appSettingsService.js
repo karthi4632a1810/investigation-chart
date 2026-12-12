@@ -49,7 +49,9 @@ export const SETTINGS = [
   // WhatsApp sending
   { key: 'whatsapp.autoSend', section: 'whatsapp', type: 'bool', default: true, envBool: 'WATI_SEND_ENABLED', label: 'Send automatically in Live mode', help: 'In Live mode each patient’s reports go out as soon as they are made. Off: Live mode only affects the WhatsApp button (staff send by hand).' },
   { key: 'whatsapp.linkDays', section: 'whatsapp', type: 'number', min: 1, max: 7, step: 1, unit: 'days', default: 2, env: 'WHATSAPP_LINK_DAYS', label: 'PDF link in the message works for', help: 'WhatsApp saves the file on the phone when it arrives; the link matters for opening it from WATI’s inbox later.' },
+  { key: 'whatsapp.deliveryMode', section: 'whatsapp', type: 'select', options: ['wati_waha', 'waha', 'test'], labels: { wati_waha: 'WATI + WAHA retry', waha: 'WAHA only', test: 'Test mode' }, default: 'wati_waha', env: 'WHATSAPP_DELIVERY_MODE', public: true, label: 'Delivery mode', help: 'WATI + WAHA retry: WATI sends first, and WAHA sends if WATI fails or is at its limit. WAHA only: every message goes through the hospital’s WAHA number and WATI is never called. Test mode: every message goes to the test number on the WATI Settings screen, not to the patient.' },
   { key: 'waha.failover', section: 'whatsapp', type: 'bool', default: true, envBool: 'WAHA_FAILOVER_ENABLED', public: true, label: 'Use self-hosted WAHA failsafe when WATI hits API limit', help: 'When WATI returns 429 (API usage limit exceeded) or is paused, automatically send the PDF and same template text via your self-hosted WAHA session.' },
+  { key: 'waha.sendIntervalSeconds', section: 'whatsapp', type: 'number', min: 60, max: 300, step: 10, unit: 'sec', default: 60, env: 'WAHA_SEND_INTERVAL_SECONDS', label: 'WAHA: wait between messages', help: 'One message a minute is the safe rate for a normal WhatsApp number, even when many patients are due. The portal adds up to 10 seconds at random and never sends two WAHA messages closer than this.' },
   { key: 'waha.checkExists', section: 'whatsapp', type: 'bool', default: true, envBool: 'WAHA_CHECK_EXISTS', label: 'WAHA: check WhatsApp registration before sending', help: 'Checks /api/contacts/check-exists before sending via WAHA so numbers without WhatsApp are skipped cleanly.' },
 
   // Retries (off by default to protect WATI monthly API quota; manual Retry in Monitor remains available)
@@ -102,6 +104,10 @@ function baseValue(def) {
   if (def.envBool) {
     const v = envBool(def.envBool);
     if (v !== undefined) return v;
+  }
+  if (def.env && def.type === 'select') {
+    const v = String(process.env[def.env] || '').trim();
+    if (v && def.options.some((o) => String(o) === v)) return v;
   }
   return def.default;
 }

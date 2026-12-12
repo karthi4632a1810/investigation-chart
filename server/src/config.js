@@ -71,9 +71,12 @@ export const config = {
     checkExists: parseOptionalBool(process.env.WAHA_CHECK_EXISTS) ?? true,
     failoverEnabled: parseOptionalBool(process.env.WAHA_FAILOVER_ENABLED),
     preferPdfBase64: parseOptionalBool(process.env.WAHA_PDF_BASE64) ?? true,
+    // null = use the "WAHA: wait between messages" setting (60 s by default).
     sendDelayMs: (() => {
-      const n = Number(process.env.WAHA_SEND_DELAY_MS);
-      return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 2000;
+      const raw = process.env.WAHA_SEND_DELAY_MS;
+      if (raw === undefined || raw === '') return null;
+      const n = Number(raw);
+      return Number.isFinite(n) && n >= 0 ? Math.floor(n) : null;
     })(),
   },
   // Used by Ask AI assistantService.js as Gemini fallback if enabled
