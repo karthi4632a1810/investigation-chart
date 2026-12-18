@@ -81,7 +81,7 @@ services:
       - app-network
 
   minio:
-    image: minio/minio:latest
+    image: pgsty/minio:latest
     container_name: investigation-min.io
     command: ["server", "/data", "--address", ":4003", "--console-address", ":5003"]
     environment:
