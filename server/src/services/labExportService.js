@@ -291,15 +291,11 @@ export async function shareLabResultsOnWhatsApp(search, { toNumber, recipientNam
   } finally {
     fs.rmSync(tmp, { force: true });
   }
-  const fileName = path.basename(objectKey);
   return sendInvestigationReportWhatsApp({
     toNumber,
     name: recipientName || 'Sir/Madam',
     note: documentLine('Lab Results Report', `${search.total} results, ${search.patients} patients`),
-    pdfUrl: await whatsappPdfUrl(objectKey, fileName),
-    pdfBuffer: pdf,
-    objectKey,
-    fileName,
+    pdfUrl: await whatsappPdfUrl(objectKey, path.basename(objectKey)),
     log: log && {
       ...log,
       document: 'lab_results',

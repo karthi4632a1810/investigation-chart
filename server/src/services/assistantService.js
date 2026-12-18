@@ -18,6 +18,7 @@
  * whatsapp_report), never guessed.
  */
 import { config } from '../config.js';
+import { geminiHeaders } from './geminiService.js';
 import { getMongoCollection } from './mongo.js';
 import { getSchedulerStatus, loadReportIndex } from './dischargeReportService.js';
 import { labResultsCoverage, listLabTests, normaliseQuery, searchLabResults, hasCriteria } from './labResultsService.js';
@@ -43,10 +44,6 @@ import { cleanTestMessage, cleanTestNumber, formatNumber, sendTestWhatsApp } fro
 import { FULL_PERMISSIONS } from './userService.js';
 import { setting } from './appSettingsService.js';
 
-const GROQ_KEY = process.env.GROQ_API_KEY || process.env.GROQ_API;
-const GROQ_URL = 'https://api.groq.com/openai/v1';
-const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/openai';
-
 function listFromEnv(value, fallback) {
   const list = String(value || '')
     .split(',')
@@ -55,29 +52,43 @@ function listFromEnv(value, fallback) {
   return list.length ? list : fallback;
 }
 
-// Tried in order. Free tiers limit requests/tokens per model, and each model
-// has its own limit — so several models from each provider, before the
-// rule-based answer at the very end (ruleBasedAnswer) that needs no AI at all.
+// Tried in order. Each provider/model has its own rate limit — so several models
+// from Groq, then Gemini (native REST when routed via APIMAN or v1beta, or
+// OpenAI-compat if endpoint ends in /openai), before ruleBasedAnswer at the end.
 // Override with GROQ_MODELS / GEMINI_CHAT_MODELS (comma-separated).
-const PROVIDERS = [
-  ...listFromEnv(process.env.GROQ_MODELS, ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b']).map((model) => ({
-    name: `groq:${model}`,
-    baseUrl: GROQ_URL,
-    key: GROQ_KEY,
-    model,
-  })),
-  ...listFromEnv(process.env.GEMINI_CHAT_MODELS, [
-    config.gemini?.model || 'gemini-3.6-flash',
-    'gemini-3.5-flash-lite',
-    'gemini-3.1-flash-lite',
-    'gemini-flash-lite-latest',
-  ]).map((model) => ({
-    name: `gemini:${model}`,
-    baseUrl: GEMINI_URL,
-    key: process.env.GEMINI_API_KEY,
-    model,
-  })),
-].filter((p) => p.key);
+function activeProviders() {
+  const groqKey = String(config.groq?.apiKey || process.env.GROQ_API_KEY || process.env.GROQ_API || '').trim();
+  const groqUrl = String(config.groq?.endpoint || process.env.GROQ_API_ENDPOINT || 'https://api.groq.com/openai/v1')
+    .trim()
+    .replace(/\/+$/, '');
+  const geminiKey = String(config.gemini?.apiKey || process.env.GEMINI_API_KEY || '').trim();
+  const geminiEndpoint = String(config.gemini?.endpoint || process.env.GEMINI_API_ENDPOINT || 'https://generativelanguage.googleapis.com/v1beta')
+    .trim()
+    .replace(/\/+$/, '');
+  const geminiFormat = /\/openai$/i.test(geminiEndpoint) ? 'openai' : 'gemini-native';
+
+  return [
+    ...listFromEnv(process.env.GROQ_MODELS, ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b']).map((model) => ({
+      name: `groq:${model}`,
+      format: 'openai',
+      baseUrl: groqUrl,
+      key: groqKey,
+      model,
+    })),
+    ...listFromEnv(process.env.GEMINI_CHAT_MODELS, [
+      config.gemini?.model || 'gemini-3.5-flash-lite',
+      'gemini-3.1-flash-lite',
+      'gemini-flash-lite-latest',
+      'gemini-3.6-flash',
+    ]).map((model) => ({
+      name: `gemini:${model}`,
+      format: geminiFormat,
+      baseUrl: geminiEndpoint,
+      key: geminiKey,
+      model,
+    })),
+  ].filter((p) => p.key);
+}
 
 const MAX_TOOL_ROUNDS = 6;
 const MAX_HISTORY = 16;
@@ -581,11 +592,6 @@ async function whatsappStatusFacts() {
     refusedByUsageLimitLast24h: queue.refusedByUsageLimitLast24h,
     apiCallsToday: usage.today,
     apiCallsThisMonth: usage.month,
-    wahaConfigured: Boolean(poll.waha?.configured),
-    wahaMode: poll.waha?.mode || 'failover',
-    wahaSendsToday: usage.today?.waha || 0,
-    wahaSendsThisMonth: usage.month?.waha || 0,
-    wahaSessionStatus: poll.waha?.sessionStatus || null,
     statusUpdates: updates,
     lastWebhookEvent: istTime(poll.webhook.lastEventAt),
     lastWebhookHit: istTime(poll.webhook.lastHitAt),
@@ -613,13 +619,6 @@ async function whatsappStatusFacts() {
       tone: refusing ? 'bad' : lastOk && Date.now() - lastOk.getTime() < 6 * 3600_000 ? 'ok' : undefined,
     },
     { label: 'API calls', value: `Today ${usage.today.total} · this month ${usage.month.total}` },
-    {
-      label: 'WAHA failsaver',
-      value: poll.waha?.configured
-        ? `${poll.waha.mode} · today ${usage.today?.waha || 0} · month ${usage.month?.waha || 0}${poll.waha.sessionStatus ? ` · ${poll.waha.sessionStatus}` : ''}`
-        : 'Not configured (set WAHA_API_KEY)',
-      tone: poll.waha?.configured && poll.waha.mode !== 'off' ? 'ok' : 'warn',
-    },
     { label: 'Delivery updates', value: updates, tone: poll.webhook.active ? 'ok' : 'warn' },
     { label: 'PDF links', value: link.https ? `https · ${link.days} days` : `http · ${link.days} days`, tone: link.https ? 'ok' : 'warn' },
     { label: 'Today', value: `${todaySummary.total} messages · ${c.sent + c.delivered + c.read} sent · ${c.delivered + c.read} delivered · ${c.read} read · ${c.failed} failed` },
@@ -1080,17 +1079,149 @@ class ProviderError extends Error {
   }
 }
 
-async function callProvider(provider, messages, tools) {
+export function toGeminiSchema(schema) {
+  if (!schema || typeof schema !== 'object') return undefined;
+  const out = {};
+  if (schema.type) out.type = String(schema.type).toUpperCase();
+  if (schema.description) out.description = schema.description;
+  if (Array.isArray(schema.enum)) out.enum = schema.enum;
+  if (schema.items) out.items = toGeminiSchema(schema.items);
+  if (schema.properties) {
+    out.properties = Object.fromEntries(Object.entries(schema.properties).map(([k, v]) => [k, toGeminiSchema(v)]));
+  }
+  if (Array.isArray(schema.required) && schema.required.length) out.required = schema.required;
+  return out;
+}
+
+export function buildGeminiRequest(messages, toolDefs = []) {
+  const systemTexts = [];
+  const contents = [];
+  const callNameById = new Map();
+
+  for (const m of messages || []) {
+    if (m.role === 'system') {
+      if (m.content) systemTexts.push(String(m.content));
+      continue;
+    }
+    if (m.role === 'assistant') {
+      if (Array.isArray(m.tool_calls)) {
+        for (const c of m.tool_calls) {
+          if (c?.id && c?.function?.name) callNameById.set(c.id, c.function.name);
+        }
+      }
+      if (Array.isArray(m._geminiParts) && m._geminiParts.length) {
+        contents.push({ role: 'model', parts: m._geminiParts });
+        continue;
+      }
+      const parts = [];
+      if (m.content) parts.push({ text: String(m.content) });
+      for (const c of m.tool_calls || []) {
+        let args = {};
+        try {
+          args = JSON.parse(c.function?.arguments || '{}');
+        } catch {
+          args = {};
+        }
+        parts.push({ functionCall: { name: c.function?.name || 'tool', args } });
+      }
+      if (parts.length) contents.push({ role: 'model', parts });
+      continue;
+    }
+    if (m.role === 'tool') {
+      let response;
+      try {
+        const parsed = JSON.parse(m.content || '{}');
+        response = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : { result: parsed };
+      } catch {
+        response = { result: String(m.content || '') };
+      }
+      const part = {
+        functionResponse: {
+          name: m.name || callNameById.get(m.tool_call_id) || 'tool',
+          response,
+        },
+      };
+      const prev = contents[contents.length - 1];
+      if (prev?._isToolResponse) prev.parts.push(part);
+      else contents.push({ role: 'user', _isToolResponse: true, parts: [part] });
+      continue;
+    }
+    contents.push({ role: 'user', parts: [{ text: String(m.content || '') }] });
+  }
+
+  const body = {
+    contents: contents.map(({ _isToolResponse, ...rest }) => rest),
+    generationConfig: { temperature: 0.2 },
+  };
+  if (systemTexts.length) {
+    body.systemInstruction = { parts: [{ text: systemTexts.join('\n\n') }] };
+  }
+  if (toolDefs?.length) {
+    body.tools = [
+      {
+        functionDeclarations: toolDefs.map((t) => ({
+          name: t.name,
+          description: t.description,
+          ...(t.parameters ? { parameters: toGeminiSchema(t.parameters) } : {}),
+        })),
+      },
+    ];
+  }
+  return body;
+}
+
+export function parseGeminiResponse(data) {
+  const parts = data?.candidates?.[0]?.content?.parts || [];
+  const text = parts
+    .filter((p) => typeof p?.text === 'string' && !p.thought)
+    .map((p) => p.text)
+    .join('')
+    .trim();
+  const toolCalls = parts
+    .filter((p) => p?.functionCall)
+    .map((p, i) => ({
+      id: p.functionCall.id || `gem_call_${Date.now()}_${i}`,
+      type: 'function',
+      function: {
+        name: p.functionCall.name,
+        arguments: JSON.stringify(p.functionCall.args || {}),
+      },
+    }));
+  if (!text && !toolCalls.length) throw new ProviderError('empty response');
+  return {
+    role: 'assistant',
+    content: text,
+    ...(toolCalls.length ? { tool_calls: toolCalls } : {}),
+    _geminiParts: parts,
+  };
+}
+
+export async function callProvider(provider, messages, toolDefs) {
   // One retry when the provider says the limit clears within a few seconds.
+  const authHeader = /^Bearer\s+/i.test(provider.key) ? provider.key : `Bearer ${provider.key}`;
   for (let attempt = 1; ; attempt++) {
-    const res = await fetch(`${provider.baseUrl}/chat/completions`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${provider.key}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: provider.model, messages, tools, tool_choice: 'auto', temperature: 0.2 }),
-      signal: AbortSignal.timeout(25_000),
-    });
+    let res;
+    if (provider.format === 'gemini-native') {
+      const body = buildGeminiRequest(messages, toolDefs);
+      res = await fetch(`${provider.baseUrl}/models/${provider.model}:generateContent`, {
+        method: 'POST',
+        headers: geminiHeaders(provider.baseUrl, provider.key),
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(25_000),
+      });
+    } else {
+      const cleanMessages = messages.map(({ _geminiParts, ...rest }) => rest);
+      const tools = toolDefs.map((t) => ({ type: 'function', function: t }));
+      res = await fetch(`${provider.baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: { Authorization: authHeader, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: provider.model, messages: cleanMessages, tools, tool_choice: 'auto', temperature: 0.2 }),
+        signal: AbortSignal.timeout(25_000),
+      });
+    }
     const data = await res.json().catch(() => ({}));
     if (res.ok) {
+      if (provider.format === 'gemini-native') return parseGeminiResponse(data);
       const message = data.choices?.[0]?.message;
       if (!message) throw new ProviderError('empty response');
       return message;
@@ -1108,13 +1239,13 @@ async function callProvider(provider, messages, tools) {
 
 /** First model that answers wins; returns null if none could. */
 async function chatCompletion(messages, toolDefs = TOOLS) {
-  const tools = toolDefs.map((t) => ({ type: 'function', function: t }));
+  const providers = activeProviders();
   const now = Date.now();
-  const ready = PROVIDERS.filter((p) => (cooldownUntil.get(p.name) || 0) <= now);
+  const ready = providers.filter((p) => (cooldownUntil.get(p.name) || 0) <= now);
   // If every model is cooling down, try them anyway rather than give up.
-  for (const provider of ready.length ? ready : PROVIDERS) {
+  for (const provider of ready.length ? ready : providers) {
     try {
-      const message = await callProvider(provider, messages, tools);
+      const message = await callProvider(provider, messages, toolDefs);
       cooldownUntil.delete(provider.name);
       return message;
     } catch (error) {
@@ -1628,7 +1759,7 @@ export async function runAssistant({ messages, context = {}, user = null, access
     if (!calls.length) {
       return finish({ reply: String(message.content || '').trim() || 'Done.', blocks });
     }
-    convo.push({ role: 'assistant', content: message.content || '', tool_calls: calls });
+    convo.push({ role: 'assistant', content: message.content || '', ...(calls.length ? { tool_calls: calls } : {}), ...(message._geminiParts ? { _geminiParts: message._geminiParts } : {}) });
     for (const call of calls) {
       let args = {};
       try {

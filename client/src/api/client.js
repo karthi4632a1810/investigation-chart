@@ -322,14 +322,6 @@ export function testWatiWebhook() {
   return postJson(`${API_BASE}/admin/whatsapp/webhook/test`, {});
 }
 
-export function fetchWahaStatus() {
-  return getJson(`${API_BASE}/admin/whatsapp/waha-status`);
-}
-
-export function registerWahaWebhook({ baseUrl } = {}) {
-  return postJson(`${API_BASE}/admin/whatsapp/waha-webhook/register`, { baseUrl });
-}
-
 // ---- Ask AI ---------------------------------------------------------------
 
 /** The Send button on an Ask AI test-message card. */

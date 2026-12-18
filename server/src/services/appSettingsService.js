@@ -17,7 +17,6 @@ const HISTORY_KEEP = 100;
 
 const envNum = (name) => (process.env[name] !== undefined && process.env[name] !== '' && Number.isFinite(Number(process.env[name])) ? Number(process.env[name]) : undefined);
 const envBool = (name) => (process.env[name] === undefined || process.env[name] === '' ? undefined : !/^(off|false|0|no)$/i.test(process.env[name]));
-const envStr = (name) => (process.env[name] !== undefined && process.env[name] !== '' ? String(process.env[name]).trim() : undefined);
 
 /** Sections, in the order the screen shows them. */
 export const SECTIONS = [
@@ -50,9 +49,6 @@ export const SETTINGS = [
   // WhatsApp sending
   { key: 'whatsapp.autoSend', section: 'whatsapp', type: 'bool', default: true, label: 'Send automatically in Live mode', help: 'In Live mode each patient’s reports go out as soon as they are made. Off: Live mode only affects the WhatsApp button (staff send by hand).' },
   { key: 'whatsapp.linkDays', section: 'whatsapp', type: 'number', min: 1, max: 7, step: 1, unit: 'days', default: 2, env: 'WHATSAPP_LINK_DAYS', label: 'PDF link in the message works for', help: 'WhatsApp saves the file on the phone when it arrives; the link matters for opening it from WATI’s inbox later.' },
-  { key: 'whatsapp.wahaMode', section: 'whatsapp', type: 'select', options: ['failover', 'waha_only', 'off'], default: 'failover', envStr: 'WAHA_MODE', label: 'Self-hosted WAHA failover', help: 'failover: tries WATI first and switches to self-hosted WAHA automatically when WATI hits its API usage limit (429). waha_only: sends every report directly via WAHA. off: WATI only.' },
-  { key: 'whatsapp.wahaCheckExists', section: 'whatsapp', type: 'bool', default: true, label: 'Check number on WhatsApp before WAHA send', help: 'Calls WAHA check-exists first so non-WhatsApp numbers fail cleanly without sending.' },
-  { key: 'whatsapp.wahaPaceMs', section: 'whatsapp', type: 'number', min: 0, max: 15000, step: 500, unit: 'ms', default: 2000, label: 'Pause between WAHA messages', help: 'Paces consecutive WAHA sends (plus small random jitter) to protect the WhatsApp number.' },
 
   // Retries
   { key: 'retry.enabled', section: 'retry', type: 'bool', default: false, envBool: 'WHATSAPP_RETRY_ENABLED', public: true, label: 'Retry failed reports automatically', help: 'Off by default to protect WATI API quota — failed reports wait for someone to press Retry in the WhatsApp Monitor.' },
@@ -103,13 +99,6 @@ function baseValue(def) {
   if (def.envBool) {
     const v = envBool(def.envBool);
     if (v !== undefined) return v;
-  }
-  if (def.envStr && def.options) {
-    const v = envStr(def.envStr);
-    if (v !== undefined) {
-      const match = def.options.find((o) => String(o).toLowerCase() === v.toLowerCase());
-      if (match !== undefined) return match;
-    }
   }
   return def.default;
 }
@@ -256,11 +245,7 @@ export async function settingsScreen() {
       value: setting(def.key),
       baseValue: baseValue(def),
       changed: Object.prototype.hasOwnProperty.call(stored, def.key),
-      fromEnv: Boolean(
-        (def.env && envNum(def.env) !== undefined) ||
-          (def.envBool && envBool(def.envBool) !== undefined) ||
-          (def.envStr && envStr(def.envStr) !== undefined),
-      ),
+      fromEnv: Boolean((def.env && envNum(def.env) !== undefined) || (def.envBool && envBool(def.envBool) !== undefined)),
     })),
     updatedAt: meta.updatedAt,
     updatedBy: meta.updatedBy,

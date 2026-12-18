@@ -40,14 +40,11 @@ export async function retryWhatsAppMessage(id, { auto = false, triggeredBy } = {
   }
 
   const settings = await getWatiSettings();
-  const fileName = whatsappFileName(LABELS[doc.document], doc.ipNo);
   await sendInvestigationReportWhatsApp({
     toNumber: doc.toNumber,
     name: doc.patientName || doc.ipNo,
     note: documentLine(LABELS[doc.document], settings.secondParam),
-    pdfUrl: await whatsappPdfUrl(key, fileName),
-    objectKey: key,
-    fileName,
+    pdfUrl: await whatsappPdfUrl(key, whatsappFileName(LABELS[doc.document], doc.ipNo)),
     log: { existingId: id, auto, triggeredBy: auto ? 'system' : triggeredBy },
   });
   return getWhatsappRecord(id);

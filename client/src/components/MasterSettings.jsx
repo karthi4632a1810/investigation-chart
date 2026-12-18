@@ -40,7 +40,6 @@ const SECTION_ICONS = {
 const HISTORY_ID = 'history';
 
 const TONES = { info: 'Info', warning: 'Warning', danger: 'Urgent' };
-const WAHA_MODES = { failover: 'Failover on 429', waha_only: 'WAHA only', off: 'Off' };
 const SINGULAR = { hours: 'hour', days: 'day', characters: 'character', tries: 'try', 'tries / day': 'try / day', 'calls / day': 'call / day' };
 
 const withUnit = (v, unit) => (unit ? `${v} ${Number(v) === 1 ? SINGULAR[unit] || unit : unit}` : String(v));
@@ -50,7 +49,6 @@ function show(def, v) {
   if (def.type === 'bool') return v ? 'On' : 'Off';
   if (def.type === 'text') return v ? `“${v.length > 50 ? `${v.slice(0, 50)}…` : v}”` : 'empty';
   if (def.key === 'notice.tone') return TONES[v] || v;
-  if (def.key === 'whatsapp.wahaMode') return WAHA_MODES[v] || v;
   return withUnit(v, def.unit);
 }
 
@@ -72,12 +70,6 @@ function warningFor(def, from, to, live) {
       return to ? 'Staff can only look: no sending, retries, downloads or changes. Automatic sending pauses too.' : null;
     case 'whatsapp.autoSend':
       return to ? null : 'New reports won’t go out by themselves, even in Live mode.';
-    case 'whatsapp.wahaMode':
-      return to === 'waha_only'
-        ? 'All reports go straight through self-hosted WAHA without calling WATI.'
-        : to === 'off'
-          ? 'Reports will fail if WATI hits its API usage limit (429).'
-          : null;
     case 'discharge.autoCheck':
       return to ? null : 'No new discharge reports are made until this is back on.';
     case 'retry.enabled':
@@ -168,7 +160,7 @@ function SelectField({ def, value, onChange }) {
       {def.options.map((o) => (
         <button key={o} type="button" role="radio" aria-checked={value === o} className={value === o ? 'is-on' : ''} onClick={() => onChange(o)}>
           {def.key === 'notice.tone' && <i className={`ms-tone-dot is-${o}`} />}
-          {def.key === 'notice.tone' ? TONES[o] : def.key === 'whatsapp.wahaMode' ? WAHA_MODES[o] || o : withUnit(o, def.unit)}
+          {def.key === 'notice.tone' ? TONES[o] : withUnit(o, def.unit)}
         </button>
       ))}
     </div>

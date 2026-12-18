@@ -38,8 +38,8 @@ services:
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
       WHATSAPP_LINK_DAYS: ${WHATSAPP_LINK_DAYS:-2}
       # WATI's monthly API quota is shared with sending — see watiBudget.js.
-      # Status polling, automatic retries, and WAHA failsaver settings live in
-      # server/.env (or default off/failover in appSettingsService.js / config.js).
+      # Status polling and automatic retries stay off by default in
+      # server/.env / appSettingsService.js so updates use the WATI webhook.
       WATI_STATUS_CHECKS_PER_DAY: ${WATI_STATUS_CHECKS_PER_DAY:-100}
     # A single templated bind string (not a second "ports:" list in an override
     # file) — Compose concatenates list-valued keys across -f files instead of

@@ -12,6 +12,9 @@ import { buildWebhookUrl, registerWatiWebhook } from './src/services/watiWebhook
 import { isWebhookKey, webhookKey } from './src/services/publicLinkService.js';
 import { checkRoute } from './src/services/accessControl.js';
 import { GUIDE } from './src/services/appGuide.js';
+import { SETTINGS } from './src/services/appSettingsService.js';
+import { sendInvestigationReportWhatsApp } from './src/services/watiService.js';
+import { noteWatiOk, watiPausedUntil } from './src/services/watiBudget.js';
 import { config } from './src/config.js';
 
 test('retry and status polling default to off', () => {
@@ -183,7 +186,66 @@ test('appGuide and pollState reflect disabled retry and polling defaults', () =>
   assert.ok(quotaSection);
   assert.match(quotaSection.text, /automatic retries are off/i);
   assert.match(quotaSection.text, /turned off/i);
+  assert.doesNotMatch(quotaSection.text, /waha/i);
   const state = getPollState();
   assert.equal(state.enabled, false);
   assert.ok('lastHitAt' in state.webhook);
+  assert.equal(state.waha, undefined);
+});
+
+test('Master Settings and config have no WAHA entries', () => {
+  assert.equal(SETTINGS.some((s) => /waha/i.test(s.key)), false);
+  assert.equal('waha' in config, false);
+});
+
+test('sendInvestigationReportWhatsApp uses WATI only and surfaces 429 without WAHA failover', async (t) => {
+  const prevEndpoint = config.wati.endpoint;
+  const prevToken = config.wati.accessToken;
+  config.wati.endpoint = 'https://live-mt-server.wati.io/999999';
+  config.wati.accessToken = 'Bearer test-token';
+  noteWatiOk();
+
+  const originalFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+    config.wati.endpoint = prevEndpoint;
+    config.wati.accessToken = prevToken;
+    noteWatiOk();
+  });
+
+  const calls = [];
+  globalThis.fetch = async (url, opts = {}) => {
+    calls.push({ url, method: opts.method, body: opts.body ? JSON.parse(opts.body) : undefined });
+    if (calls.length === 1) {
+      return new Response(JSON.stringify({ result: true, validWhatsAppNumber: true, localMessageId: 'loc-1' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    return new Response('API usage limit exceeded', { status: 429 });
+  };
+
+  const okRes = await sendInvestigationReportWhatsApp({
+    toNumber: '9876543210',
+    name: 'Test Patient',
+    note: 'Attached: Lab Report',
+    pdfUrl: 'https://reports.example.org/api/public/doc/tok/Lab-Report.pdf',
+  });
+  assert.equal(okRes.result, true);
+  assert.equal(calls.length, 1);
+  assert.match(calls[0].url, /live-mt-server\.wati\.io\/999999\/api\/v1\/sendTemplateMessage\?whatsappNumber=919876543210/);
+  assert.equal(calls[0].body.template_name, config.wati.templateId);
+
+  await assert.rejects(
+    () =>
+      sendInvestigationReportWhatsApp({
+        toNumber: '9876543210',
+        name: 'Test Patient',
+        note: 'Attached: Lab Report',
+        pdfUrl: 'https://reports.example.org/api/public/doc/tok/Lab-Report.pdf',
+      }),
+    /429.*automatic retries are off/i,
+  );
+  assert.equal(calls.length, 2);
+  assert.ok(watiPausedUntil());
 });

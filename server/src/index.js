@@ -56,9 +56,8 @@ import { buildDischargeExport, DISCHARGE_EXPORT_FORMATS } from './services/disch
 import { sendTestWhatsApp } from './services/whatsappTestService.js';
 import { lookupKey, sendLookupWhatsApp } from './services/labLookupService.js';
 import { chatExportStream, EXPORT_TYPES as CHAT_EXPORT_TYPES } from './services/chatResultsService.js';
-import { checkMessageStatus, ensureRetryAndPollingDisabledOnce, handleWahaWebhook, recordWebhookHit, retryQueueFacts } from './services/whatsappLogService.js';
+import { checkMessageStatus, ensureRetryAndPollingDisabledOnce, recordWebhookHit, retryQueueFacts } from './services/whatsappLogService.js';
 import { listWatiWebhooks, registerWatiWebhook } from './services/watiWebhookService.js';
-import { getWahaSessionStatus, isWahaConfigured, isWahaWebhookSecret, registerWahaWebhook, wahaWebhookSecret } from './services/wahaService.js';
 import {
   getPollState,
   getWhatsappMessage,
@@ -162,25 +161,6 @@ export function createApp() {
       console.warn(`[whatsapp] webhook event not processed: ${error.message}`);
       res.json({ ok: true, error: error.message });
     }
-  });
-
-  /** Self-hosted WAHA webhook (message.ack, session.status, message). Replies 200 fast per WAHA guide. */
-  app.get('/api/public/waha-webhook/:key', (req, res) => {
-    if (!isWebhookKey(req.params.key)) return res.status(404).json({ ok: false });
-    res.json({ ok: true, webhook: 'waha' });
-  });
-
-  app.post('/api/public/waha-webhook/:key', (req, res) => {
-    if (!isWebhookKey(req.params.key)) return res.status(404).json({ ok: false });
-    const secretHeader = req.get('X-Webhook-Secret');
-    if (config.waha.webhookSecret && !isWahaWebhookSecret(secretHeader)) {
-      return res.status(401).json({ ok: false });
-    }
-    res.sendStatus(200);
-    const events = Array.isArray(req.body) ? req.body : [req.body];
-    setImmediate(() => {
-      Promise.all(events.map((event) => handleWahaWebhook(event || {}).catch((err) => console.warn(`[waha] webhook event error: ${err.message}`)))).catch(() => {});
-    });
   });
 
   // Audit log: records API actions as they finish (auditMiddleware.js) —
@@ -710,15 +690,8 @@ app.get('/api/detail/:orderid', async (req, res) => {
         usage: await watiUsage(),
         poll: getPollState(),
         link: whatsappLinkInfo(),
-        waha: {
-          configured: isWahaConfigured(),
-          baseUrl: config.waha.baseUrl,
-          session: config.waha.session,
-        },
         // The webhook URL is a secret — only for those who can change things here.
         webhookPath: canWrite ? `/api/public/wati-webhook/${webhookKey()}` : null,
-        wahaWebhookPath: canWrite ? `/api/public/waha-webhook/${webhookKey()}` : null,
-        wahaWebhookSecret: canWrite ? wahaWebhookSecret() : null,
       });
     } catch (error) {
       res.status(500).json({ ok: false, error: error.message });
@@ -762,23 +735,6 @@ app.get('/api/detail/:orderid', async (req, res) => {
       res.json({ ok: true, poll: getPollState(), result });
     } catch (error) {
       res.status(500).json({ ok: false, error: error.message });
-    }
-  });
-
-  /** Self-hosted WAHA failover session status and webhook registration. */
-  app.get('/api/admin/whatsapp/waha-status', async (_req, res) => {
-    try {
-      res.json({ ok: true, ...(await getWahaSessionStatus()) });
-    } catch (error) {
-      res.status(error.status || 502).json({ ok: false, error: error.message });
-    }
-  });
-
-  app.post('/api/admin/whatsapp/waha-webhook/register', async (req, res) => {
-    try {
-      res.json(await registerWahaWebhook({ baseUrl: req.body?.baseUrl }));
-    } catch (error) {
-      res.status(error.status || 502).json({ ok: false, error: error.message });
     }
   });
 

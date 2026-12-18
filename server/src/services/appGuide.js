@@ -167,14 +167,8 @@ At most one try per phone number per round, and at most ${S('retry.dailyCap')} a
       const retryNote = S('retry.enabled')
         ? 'and re-sends every refused report automatically once WATI accepts again.'
         : 'and automatic retries are off (use Retry in WhatsApp Monitor once WATI accepts calls again).';
-      const wahaNote =
-        S('whatsapp.wahaMode') === 'failover'
-          ? 'If self-hosted WAHA failover is configured (WAHA_API_KEY), reports automatically fail over to WAHA with the same template content, PDF header, and footer when WATI hits 429.'
-          : S('whatsapp.wahaMode') === 'waha_only'
-            ? 'WAHA primary mode is active in Master Settings, so reports go directly through self-hosted WAHA without using WATI quota.'
-            : 'WAHA failover is currently turned off in Master Settings.';
       return `"WATI API usage limit exceeded (429)" means WATI is refusing every API call from the hospital's WATI account — sends included, in Test and Live mode alike (it's the account, not the mode). Every WATI API call counts toward a monthly quota (Growth plan: 10,000 a month; it resets on the 1st), and the EMR's own lab-report messages use the same account.
-What the app does: stops status checks, pauses automatic retries (1 h, then 3 h, 6 h), ${retryNote} ${wahaNote}
+What the app does: stops status checks, pauses automatic retries (1 h, then 3 h, 6 h), ${retryNote}
 To send sooner: ask WATI support to reset or raise the limit (more quota needs the Business plan). To prevent it: connect the WATI webhook (Monitor → WATI connection) so status checks aren't needed; scheduled status checks are ${S('wati.statusPolling') ? `capped at ${S('wati.statusChecksPerDay')} calls a day` : 'turned off'}.`;
     },
   },

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  fetchWahaStatus,
   fetchWatiUsage,
   fetchWatiWebhooks,
   fetchWhatsappActivity,
@@ -11,7 +10,6 @@ import {
   downloadWhatsappExport,
   fetchWhatsappPatients,
   refreshWhatsappStatuses,
-  registerWahaWebhook,
   registerWatiWebhook,
   retryWhatsappMessage,
   testWatiWebhook,
@@ -351,15 +349,10 @@ function MessageDrawer({ id, onClose, onChanged, readOnly = false, retryEnabled 
               {message.dischargeDate && <div><dt>Discharged</dt><dd>{dmy(message.dischargeDate)}</dd></div>}
               {message.department && <div><dt>Department</dt><dd>{message.department}</dd></div>}
               <div><dt>Mode</dt><dd>{message.trigger === 'imported' ? '—' : message.liveMode ? 'Live' : 'Test / manual'}</dd></div>
-              <div>
-                <dt>Provider</dt>
-                <dd>{message.provider === 'waha' ? (message.failoverFrom ? `WAHA (failover from ${message.failoverFrom.toUpperCase()})` : 'WAHA (self-hosted)') : 'WATI'}</dd>
-              </div>
               <div><dt>Template</dt><dd>{message.template || '—'}</dd></div>
               <div><dt>Status detail</dt><dd>{message.watiStatus || '—'}</dd></div>
               <div><dt>Last checked</dt><dd>{formatTime(message.lastCheckedAt)}</dd></div>
               {message.watiMessageId && <div><dt>WATI message id</dt><dd className="wa-mono">{message.watiMessageId}</dd></div>}
-              {message.wahaMessageId && <div><dt>WAHA message id</dt><dd className="wa-mono">{message.wahaMessageId}</dd></div>}
             </dl>
             {!readOnly && (
             <button type="button" className="btn btn-secondary wa-check" onClick={checkNow} disabled={checking}>
@@ -703,57 +696,21 @@ function CopyField({ value }) {
 
 function WatiCard({ info, retryPolicy, now, readOnly = false, onRefresh }) {
   const [showSetup, setShowSetup] = useState(false);
-  const [showWahaSetup, setShowWahaSetup] = useState(false);
   const [baseUrlInput, setBaseUrlInput] = useState('');
   const [phoneInput, setPhoneInput] = useState('');
   const [busy, setBusy] = useState('');
   const [hookResult, setHookResult] = useState(null);
   const [hooksList, setHooksList] = useState(null);
-  const [wahaInfo, setWahaInfo] = useState(null);
-  const [wahaResult, setWahaResult] = useState(null);
 
   if (!info) return null;
-  const { usage, poll, link, webhookPath, wahaWebhookPath, wahaWebhookSecret, waha } = info;
+  const { usage, poll, link, webhookPath } = info;
   const defaultBase = link?.baseUrl || window.location.origin;
   const effectiveBase = (baseUrlInput || defaultBase).trim().replace(/\/+$/, '');
   const webhookUrl = webhookPath ? `${effectiveBase}${webhookPath}` : '';
-  const wahaWebhookUrl = wahaWebhookPath ? `${effectiveBase}${wahaWebhookPath}` : '';
   const paused = usage?.pausedUntil || poll?.pausedUntil;
   const hooked = poll?.webhook?.active;
-  const wahaReady = Boolean(waha?.configured);
-  const wahaMode = poll?.waha?.mode || 'failover';
-  const wahaModeLabel = wahaMode === 'waha_only' ? 'WAHA primary' : wahaMode === 'off' ? 'Off' : 'Failover on WATI 429';
   const retryOn = Boolean(retryPolicy?.enabled);
   const fmt = (n) => Number(n || 0).toLocaleString('en-IN');
-
-  async function runCheckWaha() {
-    setBusy('waha-check');
-    setWahaResult(null);
-    try {
-      const res = await fetchWahaStatus();
-      setWahaInfo(res);
-      setWahaResult({ ok: res.status === 'WORKING', text: `WAHA session "${res.session}": ${res.status}` });
-    } catch (err) {
-      setWahaResult({ ok: false, text: err.message });
-    } finally {
-      setBusy('');
-    }
-  }
-
-  async function runRegisterWaha() {
-    setBusy('waha-register');
-    setWahaResult(null);
-    try {
-      const res = await registerWahaWebhook({ baseUrl: effectiveBase });
-      setWahaInfo((prev) => ({ ...(prev || {}), status: res.status, webhooks: res.webhooks }));
-      setWahaResult({ ok: true, text: `WAHA webhook registered (${res.webhookUrl}) — session status: ${res.status}` });
-      onRefresh?.();
-    } catch (err) {
-      setWahaResult({ ok: false, text: err.message });
-    } finally {
-      setBusy('');
-    }
-  }
 
   async function runRegister() {
     setBusy('register');
@@ -868,75 +825,7 @@ function WatiCard({ info, retryPolicy, now, readOnly = false, onRefresh }) {
             )}
           </div>
         </div>
-
-        <div className={`wa-wati-item ${wahaReady && wahaMode !== 'off' ? 'is-ok' : 'is-warn'}`}>
-          <span className="wa-wati-icon">{wahaReady && wahaMode !== 'off' ? <CheckIcon size={16} /> : <AlertIcon size={16} />}</span>
-          <div>
-            <b>WAHA failsaver ({wahaModeLabel})</b>
-            {wahaReady ? (
-              <>
-                <span>
-                  Session <code>{waha.session}</code> · today {fmt(usage?.today?.waha)} · this month {fmt(usage?.month?.waha)} sent via WAHA
-                  {poll?.waha?.sessionStatus ? ` · status ${poll.waha.sessionStatus}` : ''}
-                </span>
-                <span>
-                  {poll?.waha?.webhookActive
-                    ? `WAHA webhook active: last event ${timeAgo(poll.waha.lastEventAt, now)}.`
-                    : 'WAHA webhook waiting for first event.'}
-                </span>
-              </>
-            ) : (
-              <span>Set WAHA_API_KEY in server/.env to enable automatic failover when WATI hits its API limit (429).</span>
-            )}
-            {!readOnly && wahaWebhookPath && (
-              <button type="button" className="ai-link" onClick={() => setShowWahaSetup((v) => !v)}>
-                {showWahaSetup ? 'Hide WAHA setup' : 'WAHA session & webhook'}
-              </button>
-            )}
-          </div>
-        </div>
       </div>
-
-      {showWahaSetup && wahaWebhookPath && (
-        <div className="wa-wati-setup">
-          <div className="wa-wati-form">
-            <label>
-              <span>Public base URL for WAHA webhook</span>
-              <input
-                type="url"
-                value={baseUrlInput || defaultBase}
-                onChange={(e) => setBaseUrlInput(e.target.value)}
-                placeholder="https://reports.example.org"
-              />
-            </label>
-            <label>
-              <span>WAHA server &amp; session</span>
-              <input type="text" readOnly value={`${waha?.baseUrl || ''} (${waha?.session || 'tenant_mapims'})`} />
-            </label>
-          </div>
-          <div className="wa-wati-actions">
-            <button type="button" className="btn btn-secondary" onClick={runCheckWaha} disabled={Boolean(busy)}>
-              {busy === 'waha-check' ? 'Checking…' : 'Check WAHA session'}
-            </button>
-            <button type="button" className="btn btn-primary" onClick={runRegisterWaha} disabled={Boolean(busy)}>
-              {busy === 'waha-register' ? 'Registering…' : 'Register WAHA webhook'}
-            </button>
-          </div>
-          {wahaResult && <div className={`wa-wati-feedback ${wahaResult.ok ? 'is-ok' : 'is-err'}`}>{wahaResult.text}</div>}
-          {wahaInfo?.me?.id && (
-            <p className="wa-wati-note">
-              Connected WhatsApp: <b>{wahaInfo.me.pushName || wahaInfo.me.id}</b> ({wahaInfo.me.id})
-            </p>
-          )}
-          <p className="wa-wati-note">WAHA webhook URL (events: message, message.ack, session.status):</p>
-          <CopyField value={wahaWebhookUrl} />
-          {wahaWebhookSecret && (
-            <p className="wa-wati-note">
-              Header <code>X-Webhook-Secret</code>: <code>{wahaWebhookSecret}</code>
-            </p>
-          )}
-        </div>
-      )}
 
       {showSetup && webhookPath && (
         <div className="wa-wati-setup">
@@ -1890,7 +1779,6 @@ export default function AdminDashboard({ readOnly = false, navRequest, canExport
                         <div className="wa-cell-sub">
                           {m.via ? `via ${VIA_LABEL[m.via] || m.via} · ` : ''}
                           {m.triggeredBy}
-                          {m.provider === 'waha' ? ` · WAHA${m.failoverFrom ? ' failover' : ''}` : ''}
                         </div>
                       </td>
                       <td className="wa-time">{formatTime(m.acceptedAt || m.createdAt)}</td>

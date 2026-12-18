@@ -42,8 +42,17 @@ function ensureConfigured() {
   }
 }
 
-function apiOrigin() {
-  return new URL(config.wati.endpoint).origin;
+/**
+ * Resolves the base URL for WATI v3 endpoints (`/api/ext/v3/...`).
+ * Direct WATI hosts strip the numeric tenant path (e.g. `https://live-mt-server.wati.io/123`
+ * -> `https://live-mt-server.wati.io`), whereas gateway routes (e.g. APIMAN
+ * `https://apiman.mapims.edu.in/wati/ip-report`) keep their app path prefix.
+ */
+export function v3BaseUrl(endpoint = config.wati.endpoint) {
+  const clean = String(endpoint || '').trim().replace(/\/+$/, '');
+  const u = new URL(clean);
+  if (/\.wati\.io$/i.test(u.hostname) && /^\/\d+$/.test(u.pathname)) return u.origin;
+  return clean;
 }
 
 function watiHeaders(hasBody = false) {
@@ -121,14 +130,14 @@ export function buildWebhookUrl(baseUrl = PUBLIC_BASE_URL) {
 
 export async function listWatiWebhooks() {
   ensureConfigured();
-  const data = await callWati(`${apiOrigin()}/api/ext/v3/webhooks`);
+  const data = await callWati(`${v3BaseUrl()}/api/ext/v3/webhooks`);
   return extractItems(data);
 }
 
 export async function getSupportedWebhookEventTypes() {
   ensureConfigured();
   try {
-    const data = await callWati(`${apiOrigin()}/api/ext/v3/webhooks/event-types`);
+    const data = await callWati(`${v3BaseUrl()}/api/ext/v3/webhooks/event-types`);
     const list = extractItems(data).length ? extractItems(data) : Array.isArray(data?.eventTypes) ? data.eventTypes : [];
     const names = list.map((x) => (typeof x === 'string' ? x : x?.name || x?.eventType)).filter(Boolean);
     return names.length ? names : null;
@@ -170,7 +179,7 @@ export async function registerWatiWebhook({ baseUrl, phoneNumber } = {}) {
       return { ok: true, action: 'unchanged', webhookUrl, webhook: existing };
     }
     const eventTypes = [...new Set([...currentEvents, ...desired])];
-    const updated = await callWati(`${apiOrigin()}/api/ext/v3/webhooks/${encodeURIComponent(existing.id)}`, {
+    const updated = await callWati(`${v3BaseUrl()}/api/ext/v3/webhooks/${encodeURIComponent(existing.id)}`, {
       method: 'PUT',
       body: { url: webhookUrl, status: 'Enabled', eventTypes },
     });

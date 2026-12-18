@@ -31,6 +31,28 @@ Respond with ONLY a single JSON object, no markdown fencing, no commentary, matc
   ]
 }`;
 
+/**
+ * Builds auth headers for Gemini calls:
+ * - APIMAN gateway routes (`https://apiman.mapims.edu.in/gemini/...`) expect
+ *   `Authorization: Bearer <APP-PASSWORD>` and inject `x-goog-api-key` server-side.
+ * - Direct Google AI Studio (`generativelanguage.googleapis.com`) expects `x-goog-api-key`.
+ */
+export function geminiHeaders(endpoint = config.gemini.endpoint, apiKey = config.gemini.apiKey) {
+  const key = String(apiKey || '').trim();
+  const host = (() => {
+    try {
+      return new URL(String(endpoint || '')).hostname.toLowerCase();
+    } catch {
+      return '';
+    }
+  })();
+  const useBearer = /^Bearer\s+/i.test(key) || (host && host !== 'generativelanguage.googleapis.com');
+  return {
+    ...(useBearer ? { Authorization: /^Bearer\s+/i.test(key) ? key : `Bearer ${key}` } : { 'x-goog-api-key': key }),
+    'Content-Type': 'application/json',
+  };
+}
+
 export async function reviewDischargeSummary({ sections }) {
   if (!config.gemini.apiKey) {
     throw new Error('Gemini is not configured — set GEMINI_API_KEY in server/.env');
@@ -48,15 +70,13 @@ export async function reviewDischargeSummary({ sections }) {
     paragraphSections,
   )}`;
 
-  const res = await fetch(`${config.gemini.endpoint}/models/${config.gemini.model}:generateContent`, {
+  const endpoint = String(config.gemini.endpoint || '').replace(/\/+$/, '');
+  const res = await fetch(`${endpoint}/models/${config.gemini.model}:generateContent`, {
     method: 'POST',
-    headers: {
-      'x-goog-api-key': config.gemini.apiKey,
-      'Content-Type': 'application/json',
-    },
+    headers: geminiHeaders(endpoint, config.gemini.apiKey),
     body: JSON.stringify({
-      system_instruction: { parts: [{ text: SYSTEM_PROMPT }] },
-      contents: [{ parts: [{ text: userContent }] }],
+      systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+      contents: [{ role: 'user', parts: [{ text: userContent }] }],
       generationConfig: {
         temperature: 0.2,
         responseMimeType: 'application/json',

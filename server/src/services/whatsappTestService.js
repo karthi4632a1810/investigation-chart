@@ -90,8 +90,6 @@ export async function sendTestWhatsApp({ message, toNumber, triggeredBy }) {
     name: RECIPIENT,
     note: text,
     pdfUrl: await whatsappPdfUrl(objectKey, 'WhatsApp-Test.pdf'),
-    objectKey,
-    fileName: 'WhatsApp-Test.pdf',
     log: {
       trigger: 'manual',
       via: 'assistant',
