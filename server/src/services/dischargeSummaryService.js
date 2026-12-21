@@ -563,6 +563,29 @@ async function resolveIpid(client, ipNo) {
 }
 
 /**
+ * Prepares the finalized EMR summary DOM snapshot for Chromium PDF printing on
+ * a fresh page: strips <script> and <iframe> elements (which intermittently
+ * trigger `Protocol error (Page.printToPDF): Page is already being printed` in
+ * headless Chromium 159 when printing the live EMR page directly) and injects a
+ * <base href> so relative CSS/image paths still resolve.
+ */
+export function preparePrintableHtml(html, baseUrl) {
+  let clean = String(html || '')
+    .replace(/<script\b[\s\S]*?<\/script>/gi, '')
+    .replace(/<iframe\b[\s\S]*?<\/iframe>/gi, '');
+  if (baseUrl && !/<base\b/i.test(clean)) {
+    const escaped = String(baseUrl)
+      .replace(/&/g, '&amp;')
+      .replace(/"/g, '&quot;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+    const baseTag = `<base href="${escaped}">`;
+    clean = /<head\b[^>]*>/i.test(clean) ? clean.replace(/<head\b[^>]*>/i, (m) => `${m}${baseTag}`) : `${baseTag}${clean}`;
+  }
+  return clean;
+}
+
+/**
  * Generates the discharge summary PDF for one patient and uploads it to MinIO at
  * `<date>/<ipNo>-summary.pdf`. Single-attempt by design — the automation loop
  * simply retries any patient still missing a summary on its next cycle, rather
@@ -1080,7 +1103,7 @@ export async function generateDischargeSummaryPdf({ ipNo, date, hospital, keepEx
     try {
       review = await reviewDischargeSummary({ sections: extraction?.paragraphSections || [] });
     } catch (error) {
-      console.warn(`[discharge-summary] Gemini review skipped for ${ipNo}: ${error.message}`);
+      console.warn(`[discharge-summary] AI review skipped for ${ipNo}: ${error.message}`);
     }
 
     if (review) {
@@ -1118,17 +1141,24 @@ export async function generateDischargeSummaryPdf({ ipNo, date, hospital, keepEx
       }, Object.fromEntries(review.sections));
     }
 
-    // Ensure all images are fully loaded and decoded before rendering PDF
-    await page.evaluate(async () => {
-      const imgs = Array.from(document.querySelectorAll('img'));
-      await Promise.all(
-        imgs.map((img) => (img.complete ? Promise.resolve() : img.decode().catch(() => {}))),
-      );
-    });
-
+    // Render the finalized DOM on a fresh page without scripts/iframes so
+    // headless Chromium never latches into "Page is already being printed"
+    // from the EMR's live print frame.
+    const printableHtml = preparePrintableHtml(await page.content(), page.url());
+    const pdfPage = await browser.newPage();
     const tmpPdfPath = path.join(os.tmpdir(), `discharge-summary-${crypto.randomUUID()}.pdf`);
     try {
-      await page.pdf({ path: tmpPdfPath, printBackground: true, format: 'A4' });
+      await pdfPage.setCookie(
+        ...cookies.map((c) => ({ name: c.key, value: c.value, domain: cookieDomain, path: c.path || '/' })),
+      );
+      await pdfPage.setContent(printableHtml, { waitUntil: 'load', timeout: SUMMARY_TIMEOUT_MS });
+      await pdfPage.evaluate(async () => {
+        const imgs = Array.from(document.querySelectorAll('img'));
+        await Promise.all(
+          imgs.map((img) => (img.complete ? Promise.resolve() : img.decode().catch(() => {}))),
+        );
+      });
+      await pdfPage.pdf({ path: tmpPdfPath, printBackground: true, format: 'A4' });
 
       const objectKey = reportSummaryObjectKey(date, ipNo);
       await uploadPdfFile(objectKey, tmpPdfPath);
@@ -1136,6 +1166,7 @@ export async function generateDischargeSummaryPdf({ ipNo, date, hospital, keepEx
       // stored on the report record so the Discharge Reports cards can show it.
       return { ok: true, objectKey, dataMissing, approvedBy: extraction?.consultantName || '' };
     } finally {
+      await pdfPage.close().catch(() => {});
       fs.rmSync(tmpPdfPath, { force: true });
     }
   } catch (error) {

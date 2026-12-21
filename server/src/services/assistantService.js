@@ -18,7 +18,7 @@
  * whatsapp_report), never guessed.
  */
 import { config } from '../config.js';
-import { geminiHeaders } from './geminiService.js';
+import { activeAiProviders, geminiHeaders } from './geminiService.js';
 import { getMongoCollection } from './mongo.js';
 import { getSchedulerStatus, loadReportIndex } from './dischargeReportService.js';
 import { labResultsCoverage, listLabTests, normaliseQuery, searchLabResults, hasCriteria } from './labResultsService.js';
@@ -44,51 +44,8 @@ import { cleanTestMessage, cleanTestNumber, formatNumber, sendTestWhatsApp } fro
 import { FULL_PERMISSIONS } from './userService.js';
 import { setting } from './appSettingsService.js';
 
-function listFromEnv(value, fallback) {
-  const list = String(value || '')
-    .split(',')
-    .map((m) => m.trim())
-    .filter(Boolean);
-  return list.length ? list : fallback;
-}
-
-// Tried in order. Each provider/model has its own rate limit — so several models
-// from Groq, then Gemini (native REST when routed via APIMAN or v1beta, or
-// OpenAI-compat if endpoint ends in /openai), before ruleBasedAnswer at the end.
-// Override with GROQ_MODELS / GEMINI_CHAT_MODELS (comma-separated).
-function activeProviders() {
-  const groqKey = String(config.groq?.apiKey || process.env.GROQ_API_KEY || process.env.GROQ_API || '').trim();
-  const groqUrl = String(config.groq?.endpoint || process.env.GROQ_API_ENDPOINT || 'https://api.groq.com/openai/v1')
-    .trim()
-    .replace(/\/+$/, '');
-  const geminiKey = String(config.gemini?.apiKey || process.env.GEMINI_API_KEY || '').trim();
-  const geminiEndpoint = String(config.gemini?.endpoint || process.env.GEMINI_API_ENDPOINT || 'https://generativelanguage.googleapis.com/v1beta')
-    .trim()
-    .replace(/\/+$/, '');
-  const geminiFormat = /\/openai$/i.test(geminiEndpoint) ? 'openai' : 'gemini-native';
-
-  return [
-    ...listFromEnv(process.env.GROQ_MODELS, ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b']).map((model) => ({
-      name: `groq:${model}`,
-      format: 'openai',
-      baseUrl: groqUrl,
-      key: groqKey,
-      model,
-    })),
-    ...listFromEnv(process.env.GEMINI_CHAT_MODELS, [
-      config.gemini?.model || 'gemini-3.5-flash-lite',
-      'gemini-3.1-flash-lite',
-      'gemini-flash-lite-latest',
-      'gemini-3.6-flash',
-    ]).map((model) => ({
-      name: `gemini:${model}`,
-      format: geminiFormat,
-      baseUrl: geminiEndpoint,
-      key: geminiKey,
-      model,
-    })),
-  ].filter((p) => p.key);
-}
+// Provider list is shared with discharge summary review (geminiService.js):
+// Groq models first, then Gemini backup models, before ruleBasedAnswer.
 
 const MAX_TOOL_ROUNDS = 6;
 const MAX_HISTORY = 16;
@@ -1239,7 +1196,7 @@ export async function callProvider(provider, messages, toolDefs) {
 
 /** First model that answers wins; returns null if none could. */
 async function chatCompletion(messages, toolDefs = TOOLS) {
-  const providers = activeProviders();
+  const providers = activeAiProviders();
   const now = Date.now();
   const ready = providers.filter((p) => (cooldownUntil.get(p.name) || 0) <= now);
   // If every model is cooling down, try them anyway rather than give up.

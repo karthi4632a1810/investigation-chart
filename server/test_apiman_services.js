@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { config } from './src/config.js';
 import { listWatiWebhooks, v3BaseUrl } from './src/services/watiWebhookService.js';
 import { sendInvestigationReportWhatsApp } from './src/services/watiService.js';
-import { geminiHeaders, reviewDischargeSummary } from './src/services/geminiService.js';
+import { activeAiProviders, geminiHeaders, reviewDischargeSummary } from './src/services/geminiService.js';
+import { preparePrintableHtml } from './src/services/dischargeSummaryService.js';
 import { buildGeminiRequest, callProvider, parseGeminiResponse, toGeminiSchema } from './src/services/assistantService.js';
 
 test('v3BaseUrl keeps APIMAN app prefix and strips direct WATI tenant path', () => {
@@ -48,8 +49,169 @@ test('geminiHeaders uses Bearer for APIMAN and x-goog-api-key for Google AI Stud
   assert.equal('Authorization' in direct, false);
 });
 
-test('reviewDischargeSummary calls APIMAN Gemini generateContent with Bearer auth', async (t) => {
+test('activeAiProviders lists Groq models first then deduplicated Gemini models', (t) => {
+  const prevGroq = { ...config.groq };
+  const prevGemini = { ...config.gemini };
+  const prevGroqModels = process.env.GROQ_MODELS;
+  const prevGeminiModels = process.env.GEMINI_CHAT_MODELS;
+  config.groq.apiKey = 'groq-key';
+  config.groq.endpoint = 'https://apiman.mapims.edu.in/groq/ip-report/api/v1/';
+  config.gemini.apiKey = 'gemini-key';
+  config.gemini.endpoint = 'https://apiman.mapims.edu.in/gemini/ip-report/api/v1beta/';
+  config.gemini.model = 'gemini-3.5-flash-lite';
+  delete process.env.GROQ_MODELS;
+  delete process.env.GEMINI_CHAT_MODELS;
+  t.after(() => {
+    Object.assign(config.groq, prevGroq);
+    Object.assign(config.gemini, prevGemini);
+    if (prevGroqModels === undefined) delete process.env.GROQ_MODELS;
+    else process.env.GROQ_MODELS = prevGroqModels;
+    if (prevGeminiModels === undefined) delete process.env.GEMINI_CHAT_MODELS;
+    else process.env.GEMINI_CHAT_MODELS = prevGeminiModels;
+  });
+
+  const providers = activeAiProviders();
+  assert.equal(providers[0].name, 'groq:openai/gpt-oss-120b');
+  assert.equal(providers[0].baseUrl, 'https://apiman.mapims.edu.in/groq/ip-report/api/v1');
+  assert.equal(providers[2].name, 'groq:openai/gpt-oss-20b');
+  assert.equal(providers[3].name, 'gemini:gemini-3.5-flash-lite');
+  assert.equal(providers[3].format, 'gemini-native');
+  assert.equal(providers.filter((p) => p.model === 'gemini-3.5-flash-lite').length, 1);
+  assert.equal(providers.some((p) => p.model === 'gemini-flash-lite-latest'), false);
+  assert.equal(providers.some((p) => p.model === 'gemini-3.6-flash'), false);
+  assert.equal(providers.some((p) => p.model === 'gemini-3-flash-preview'), true);
+
+  config.groq.apiKey = '';
+  assert.equal(activeAiProviders().every((p) => p.name.startsWith('gemini:')), true);
+});
+
+test('reviewDischargeSummary calls Groq first without touching Gemini', async (t) => {
+  const prevGroq = { ...config.groq };
+  const prevGemini = { ...config.gemini };
+  config.groq.endpoint = 'https://apiman.mapims.edu.in/groq/ip-report/api/v1';
+  config.groq.apiKey = 'groq-test-password';
+  config.gemini.endpoint = 'https://apiman.mapims.edu.in/gemini/ip-report/api/v1beta';
+  config.gemini.apiKey = 'gemini-test-password';
+  config.gemini.model = 'gemini-3.5-flash-lite';
+
+  const originalFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+    Object.assign(config.groq, prevGroq);
+    Object.assign(config.gemini, prevGemini);
+  });
+
+  const calls = [];
+  globalThis.fetch = async (url, opts = {}) => {
+    calls.push({ url, headers: opts.headers, body: JSON.parse(opts.body) });
+    return new Response(
+      JSON.stringify({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                tldr: 'Patient discharged in stable condition.',
+                sections: [{ label: 'VITALS', structure: 'list', flags: [] }],
+              }),
+            },
+          },
+        ],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+  };
+
+  const out = await reviewDischargeSummary({ sections: [{ label: 'VITALS', lines: ['BP: 120/80 mmHg'] }] });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, 'https://apiman.mapims.edu.in/groq/ip-report/api/v1/chat/completions');
+  assert.equal(calls[0].headers.Authorization, 'Bearer groq-test-password');
+  assert.equal(calls[0].body.model, 'openai/gpt-oss-120b');
+  assert.deepEqual(calls[0].body.response_format, { type: 'json_object' });
+  assert.equal(out.tldr, 'Patient discharged in stable condition.');
+  assert.equal(out.sections.get('VITALS').structure, 'list');
+});
+
+test('reviewDischargeSummary falls back from Groq failures to Gemini backup and skips thought parts', async (t) => {
+  const prevGroq = { ...config.groq };
+  const prevGemini = { ...config.gemini };
+  const prevGroqModels = process.env.GROQ_MODELS;
+  const prevGeminiModels = process.env.GEMINI_CHAT_MODELS;
+  config.groq.endpoint = 'https://apiman.mapims.edu.in/groq/ip-report/api/v1';
+  config.groq.apiKey = 'groq-test-password';
+  config.gemini.endpoint = 'https://apiman.mapims.edu.in/gemini/ip-report/api/v1beta';
+  config.gemini.apiKey = 'gemini-test-password';
+  config.gemini.model = 'gemini-3.5-flash-lite';
+  process.env.GROQ_MODELS = 'openai/gpt-oss-120b,qwen/qwen3.8-27b';
+  process.env.GEMINI_CHAT_MODELS = 'gemini-3.5-flash-lite,gemini-3.1-flash-lite';
+
+  const originalFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+    Object.assign(config.groq, prevGroq);
+    Object.assign(config.gemini, prevGemini);
+    if (prevGroqModels === undefined) delete process.env.GROQ_MODELS;
+    else process.env.GROQ_MODELS = prevGroqModels;
+    if (prevGeminiModels === undefined) delete process.env.GEMINI_CHAT_MODELS;
+    else process.env.GEMINI_CHAT_MODELS = prevGeminiModels;
+  });
+
+  const urls = [];
+  const auths = [];
+  globalThis.fetch = async (url, opts = {}) => {
+    urls.push(url);
+    auths.push(opts.headers?.Authorization);
+    if (urls.length === 1) {
+      return new Response('rate limited', { status: 429 });
+    }
+    if (urls.length === 2) {
+      return new Response(JSON.stringify({ choices: [{ message: { content: 'not valid json' } }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (urls.length === 3) {
+      return new Response('high demand', { status: 503 });
+    }
+    return new Response(
+      JSON.stringify({
+        candidates: [
+          {
+            content: {
+              parts: [
+                { text: 'internal reasoning', thought: true },
+                {
+                  text: '```json\n{"tldr":"Afebrile at discharge.","sections":[{"label":"HISTORY","structure":"paragraph","flags":[]}]}\n```',
+                },
+              ],
+            },
+          },
+        ],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+  };
+
+  const out = await reviewDischargeSummary({ sections: [{ label: 'HISTORY', lines: ['Afebrile on discharge.'] }] });
+  assert.deepEqual(urls, [
+    'https://apiman.mapims.edu.in/groq/ip-report/api/v1/chat/completions',
+    'https://apiman.mapims.edu.in/groq/ip-report/api/v1/chat/completions',
+    'https://apiman.mapims.edu.in/gemini/ip-report/api/v1beta/models/gemini-3.5-flash-lite:generateContent',
+    'https://apiman.mapims.edu.in/gemini/ip-report/api/v1beta/models/gemini-3.1-flash-lite:generateContent',
+  ]);
+  assert.deepEqual(auths, [
+    'Bearer groq-test-password',
+    'Bearer groq-test-password',
+    'Bearer gemini-test-password',
+    'Bearer gemini-test-password',
+  ]);
+  assert.equal(out.tldr, 'Afebrile at discharge.');
+  assert.equal(out.sections.get('HISTORY').structure, 'paragraph');
+});
+
+test('reviewDischargeSummary calls APIMAN Gemini generateContent with Bearer auth when Groq is unset', async (t) => {
+  const prevGroq = { ...config.groq };
   const prev = { ...config.gemini };
+  config.groq.apiKey = '';
   config.gemini.endpoint = 'https://apiman.mapims.edu.in/gemini/ip-report/api/v1beta';
   config.gemini.apiKey = 'test-app-password';
   config.gemini.model = 'gemini-3.5-flash-lite';
@@ -57,6 +219,7 @@ test('reviewDischargeSummary calls APIMAN Gemini generateContent with Bearer aut
   const originalFetch = globalThis.fetch;
   t.after(() => {
     globalThis.fetch = originalFetch;
+    Object.assign(config.groq, prevGroq);
     Object.assign(config.gemini, prev);
   });
 
@@ -90,6 +253,22 @@ test('reviewDischargeSummary calls APIMAN Gemini generateContent with Bearer aut
   assert.equal(req.headers['x-goog-api-key'], undefined);
   assert.equal(out.tldr, 'Patient discharged in stable condition.');
   assert.equal(out.sections.get('VITALS').structure, 'list');
+});
+
+test('reviewDischargeSummary throws when neither Groq nor Gemini is configured', async (t) => {
+  const prevGroq = { ...config.groq };
+  const prevGemini = { ...config.gemini };
+  config.groq.apiKey = '';
+  config.gemini.apiKey = '';
+  t.after(() => {
+    Object.assign(config.groq, prevGroq);
+    Object.assign(config.gemini, prevGemini);
+  });
+
+  await assert.rejects(
+    () => reviewDischargeSummary({ sections: [{ label: 'VITALS', lines: ['BP: 120/80 mmHg'] }] }),
+    /GROQ_API_KEY or GEMINI_API_KEY/,
+  );
 });
 
 test('Gemini native schema & multi-turn tool request/response preserve thoughtSignature', () => {
@@ -156,6 +335,18 @@ test('callProvider invokes APIMAN Groq OpenAI endpoint cleanly and strips _gemin
   assert.equal(req.headers.Authorization, 'Bearer test-app-password');
   assert.equal('_geminiParts' in req.body.messages[0], false);
   assert.equal(msg.content, 'OK');
+});
+
+test('preparePrintableHtml strips scripts/iframes and injects base href', () => {
+  const html = '<html><head><link rel="stylesheet" href="../a.css"></head><body><script>window.print()</script><iframe src="about:blank"></iframe><p>OK</p></body></html>';
+  const out = preparePrintableHtml(html, 'https://emr.mapims.edu.in/BB15SE/ward/pSummary.aspx?a=1&b=2');
+  assert.equal(/<script/i.test(out), false);
+  assert.equal(/<iframe/i.test(out), false);
+  assert.equal(out.includes('<base href="https://emr.mapims.edu.in/BB15SE/ward/pSummary.aspx?a=1&amp;b=2">'), true);
+  assert.equal(out.includes('<p>OK</p>'), true);
+
+  const alreadyHasBase = preparePrintableHtml('<html><head><base href="https://x.test/"></head><body>Hi</body></html>', 'https://y.test/');
+  assert.equal(alreadyHasBase.match(/<base\b/gi).length, 1);
 });
 
 test('sendInvestigationReportWhatsApp sends clean JSON and handles empty note via DOCUMENT_TEMPLATES', async (t) => {
