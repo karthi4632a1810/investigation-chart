@@ -23,7 +23,6 @@ import {
 import { getPdfStream, pdfExists, reportObjectKey } from './services/storageService.js';
 import { handleReportsApi, handleReportsDownload } from './services/reportsApiService.js';
 import { isWebhookKey, readDocToken, webhookKey, whatsappLinkInfo } from './services/publicLinkService.js';
-import { getWahaSessionStatus } from './services/wahaService.js';
 import { watiUsage } from './services/watiBudget.js';
 import { getWatiSettings, updateWatiSettings } from './services/watiSettingsService.js';
 import { clearSessionCookie, getSessionUser, loadSessionAccount, requireSession, setSessionCookie } from './services/sessionService.js';
@@ -64,9 +63,7 @@ import { chatExportStream, EXPORT_TYPES as CHAT_EXPORT_TYPES } from './services/
 import { checkMessageStatus, retryQueueFacts } from './services/whatsappLogService.js';
 import {
   getPollState,
-  getWahaWebhookState,
   getWhatsappMessage,
-  handleWahaWebhook,
   handleWatiWebhook,
   listWhatsappMessages,
   whatsappNumberStatuses,
@@ -158,27 +155,6 @@ export function createApp() {
       console.warn(`[whatsapp] webhook event not processed: ${error.message}`);
       res.json({ ok: true, error: error.message });
     }
-  });
-
-  /** WAHA webhook (Guide section 7): message.ack, session.status, message. */
-  app.get('/api/public/waha-webhook/:key', (req, res) => {
-    if (!isWebhookKey(req.params.key)) return res.status(404).json({ ok: false });
-    res.json({ ok: true, webhook: 'waha' });
-  });
-
-  app.post('/api/public/waha-webhook/:key', (req, res) => {
-    if (!isWebhookKey(req.params.key)) return res.status(404).json({ ok: false });
-    if (config.waha.webhookSecret && req.get('X-Webhook-Secret') !== config.waha.webhookSecret) {
-      return res.status(401).json({ ok: false });
-    }
-    // Reply 200 immediately per WAHA Developer Guide section 7.3, then process.
-    const payload = typeof req.body === 'string' ? (() => { try { return JSON.parse(req.body || '{}'); } catch { return {}; } })() : (req.body || {});
-    res.sendStatus(200);
-    setImmediate(() => {
-      handleWahaWebhook(payload).catch((error) => {
-        console.warn(`[waha] webhook event not processed: ${error.message}`);
-      });
-    });
   });
 
   // Audit log: records API actions as they finish (auditMiddleware.js) —
@@ -388,8 +364,7 @@ app.get('/api/detail/:orderid', async (req, res) => {
   /** WATI live-mode settings — see watiSettingsService.js. */
   app.get('/api/wati/settings', async (_req, res) => {
     try {
-      const [settings, waha] = await Promise.all([getWatiSettings(), getWahaSessionStatus().catch(() => null)]);
-      res.json({ ok: true, settings, waha });
+      res.json({ ok: true, settings: await getWatiSettings() });
     } catch (error) {
       res.status(503).json({ ok: false, error: `Settings store unavailable: ${error.message}` });
     }
@@ -720,20 +695,17 @@ app.get('/api/detail/:orderid', async (req, res) => {
     }
   });
 
-  /** WATI API calls made (today / this month), status-check state, webhook, WAHA failsafe, and link setup. */
+  /** WATI API calls made (today / this month), status-check state, webhook, and link setup. */
   app.get('/api/admin/whatsapp/wati-usage', async (req, res) => {
     try {
       const canWrite = effectivePermissions(req.user).screens.monitor === 'write';
-      const [usage, waha] = await Promise.all([watiUsage(), getWahaSessionStatus().catch(() => null)]);
       res.json({
         ok: true,
-        usage,
+        usage: await watiUsage(),
         poll: getPollState(),
         link: whatsappLinkInfo(),
-        waha: waha ? { ...waha, webhook: getWahaWebhookState() } : null,
         // The webhook URL is a secret — only for those who can change things here.
         webhookPath: canWrite ? `/api/public/wati-webhook/${webhookKey()}` : null,
-        wahaWebhookPath: canWrite ? `/api/public/waha-webhook/${webhookKey()}` : null,
       });
     } catch (error) {
       res.status(500).json({ ok: false, error: error.message });

@@ -20,7 +20,6 @@ import { pdfExists, reportObjectKey, getPdfPresignedUrl } from './storageService
 import { getMongoCollection } from './mongo.js';
 import { getWatiSettings } from './watiSettingsService.js';
 import { sendInvestigationReportWhatsApp, documentLine, toWatiNumber } from './watiService.js';
-import { isWahaFailoverAvailable } from './wahaService.js';
 import { watiPausedUntil } from './watiBudget.js';
 import { RATE_LIMITED } from './whatsappLogService.js';
 import { hasPublicMinioEndpoint, PUBLIC_BASE_URL, whatsappFileName, whatsappPdfUrl } from './publicLinkService.js';
@@ -462,7 +461,7 @@ export async function sendUnsentReportsWhatsApp(dateFolder, { triggeredBy = 'sta
 
       async function worker() {
         while (cursor < targets.length && !job.stoppedReason) {
-          if (watiPausedUntil() && !isWahaFailoverAvailable()) {
+          if (watiPausedUntil()) {
             job.stoppedReason = 'WATI API usage limit reached — remaining reports can be sent later';
             break;
           }
@@ -503,7 +502,7 @@ export async function sendUnsentReportsWhatsApp(dateFolder, { triggeredBy = 'sta
               { date: dateFolder, regNo: rec.regNo },
               { $set: { whatsappStatus: 'failed', whatsappError: errMsg } },
             );
-            if (RATE_LIMITED.test(errMsg) && !isWahaFailoverAvailable()) {
+            if (RATE_LIMITED.test(errMsg)) {
               job.stoppedReason = 'WATI API usage limit reached — remaining reports can be sent later';
               break;
             }
@@ -513,7 +512,7 @@ export async function sendUnsentReportsWhatsApp(dateFolder, { triggeredBy = 'sta
         }
       }
 
-      const workerCount = watiPausedUntil() && isWahaFailoverAvailable() ? 1 : Math.min(concurrency, targets.length);
+      const workerCount = Math.min(concurrency, targets.length);
       await Promise.all(Array.from({ length: workerCount }, worker));
     } catch (error) {
       job.stoppedReason = error.message || 'Bulk send interrupted';

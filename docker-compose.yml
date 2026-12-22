@@ -58,15 +58,6 @@ services:
       WATI_SEND_ENABLED: ${WATI_SEND_ENABLED:-}
       WATI_TEST_MODE: ${WATI_TEST_MODE:-}
       WATI_TEST_PHONE: ${WATI_TEST_PHONE:-}
-      # Self-hosted WAHA failsafe when WATI hits its 429 API usage limit.
-      WAHA_BASE_URL: ${WAHA_BASE_URL:-http://179.67.196.81:2007}
-      WAHA_API_KEY: ${WAHA_API_KEY:-}
-      WAHA_SESSION: ${WAHA_SESSION:-tenant_mapims}
-      WAHA_WEBHOOK_SECRET: ${WAHA_WEBHOOK_SECRET:-}
-      WAHA_FAILOVER_ENABLED: ${WAHA_FAILOVER_ENABLED:-}
-      WAHA_CHECK_EXISTS: ${WAHA_CHECK_EXISTS:-true}
-      WAHA_PDF_BASE64: ${WAHA_PDF_BASE64:-true}
-      WAHA_SEND_DELAY_MS: ${WAHA_SEND_DELAY_MS:-2000}
       # Optional EMR fallbacks from root .env (used when ./server/.env omits them).
       ROOT_EMR_LOGIN_URL: ${EMR_LOGIN_URL:-}
       ROOT_EMR_LAB_URL_TEMPLATE: ${EMR_LAB_URL_TEMPLATE:-}

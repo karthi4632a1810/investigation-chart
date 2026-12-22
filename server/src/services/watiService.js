@@ -6,8 +6,6 @@
  */
 import { config } from '../config.js';
 import { setting } from './appSettingsService.js';
-import { isWahaConfigured, isWahaFailoverAvailable, sendWahaDocument } from './wahaService.js';
-import { getWatiSettings } from './watiSettingsService.js';
 import { countWatiCall, noteWatiOk, noteWatiRateLimited, watiPausedUntil } from './watiBudget.js';
 import { logRetryStart, logSendResult, logSendStart } from './whatsappLogService.js';
 
@@ -50,19 +48,6 @@ export function checkWhatsAppNumber(raw) {
   }
   if (digits.length >= 11 && digits.length <= 15 && !digits.startsWith('91')) return { ok: true, digits }; // another country
   return { ok: false, error: `That number has ${digits.length} digits — please check it (10-digit mobile, with or without +91)` };
-}
-
-/**
- * How every message leaves the portal (Master Settings → WhatsApp sending):
- *  - 'wati_waha': WATI first, WAHA when WATI fails or is at its quota limit.
- *  - 'waha': WAHA only — WATI is never called.
- *  - 'test': every message goes to the test number, never to the patient.
- */
-export const DELIVERY_MODES = ['wati_waha', 'waha', 'test'];
-
-export function deliveryMode() {
-  const mode = setting('whatsapp.deliveryMode');
-  return DELIVERY_MODES.includes(mode) ? mode : 'wati_waha';
 }
 
 /**
@@ -110,43 +95,25 @@ export async function sendInvestigationReportWhatsApp({
   name,
   note,
   pdfUrl,
-  pdfBuffer,
-  objectKey,
-  fileName,
   log,
   template,
 }) {
-  const mode = deliveryMode();
-  const wahaOnly = mode === 'waha';
-  const watiConfigured = Boolean(config.wati.endpoint && config.wati.accessToken);
-  const wahaFailover = isWahaFailoverAvailable();
-  if (wahaOnly) {
-    if (!isWahaConfigured()) {
-      throw new Error('Delivery mode is WAHA only, but WAHA is not configured — set WAHA_BASE_URL, WAHA_API_KEY and WAHA_SESSION in .env');
-    }
-  } else if (!watiConfigured && !wahaFailover) {
+  if (!config.wati.endpoint || !config.wati.accessToken) {
     throw new Error('WATI is not configured — set WATI_URL and WATI_TOKEN in .env (or API_ENDPOINT and WATI_ACCESS_TOKEN in server/.env)');
   }
   if (!toNumber) throw new Error('toNumber is required');
-  if (!pdfUrl && !objectKey && !pdfBuffer) throw new Error('pdfUrl or PDF file is required');
+  if (!pdfUrl) throw new Error('pdfUrl is required');
 
-  // Test mode never reaches a patient — the test number from WATI Settings wins.
-  let target = toNumber;
-  if (mode === 'test') {
-    const watiSettings = await getWatiSettings().catch(() => null);
-    target = watiSettings?.fixedNumber || config.wati.testPhone || toNumber;
-  }
-
-  const digits = toWatiNumber(target);
+  const digits = toWatiNumber(toNumber);
 
   const templateName = template && DOCUMENT_TEMPLATES[template] ? template : config.wati.templateId;
   const builder = DOCUMENT_TEMPLATES[templateName];
   const parameters = builder
-    ? builder(name || 'Patient', note, pdfUrl || '')
+    ? builder(name || 'Patient', note, pdfUrl)
     : [
         { name: '1', value: name || 'Patient' },
         { name: '2', value: note || ' ' },
-        { name: '3', value: pdfUrl || '' },
+        { name: '3', value: pdfUrl },
       ];
   const payload = {
     template_name: templateName,
@@ -161,47 +128,14 @@ export async function sendInvestigationReportWhatsApp({
       ? await logSendStart({ ...log, toNumber: digits, template: templateName, patientName: log.patientName ?? name }).catch(() => null)
       : null;
 
-  const sendViaWahaFailover = async (failoverReason) => {
-    const wahaRes = await sendWahaDocument({
-      toNumber: digits,
-      name: name || 'Patient',
-      note,
-      template: templateName,
-      pdfUrl,
-      pdfBuffer,
-      objectKey,
-      fileName,
-    });
-    return { ...wahaRes, failoverReason };
-  };
-
   try {
-    // While WATI is refusing calls (429), route straight to WAHA failsafe when
-    // configured; otherwise automatic sends wait instead of wasting quota.
+    // While WATI is refusing calls (429), automatic sends wait instead of wasting quota.
     const paused = watiPausedUntil();
-    let data;
-    if (wahaOnly) {
-      data = await sendViaWahaFailover('Delivery mode: WAHA only');
-    } else if (!watiConfigured && wahaFailover) {
-      data = await sendViaWahaFailover('WATI not configured');
-    } else if (paused && wahaFailover) {
-      data = await sendViaWahaFailover(`WATI API usage limit reached (paused until ${paused.toISOString()})`);
-    } else if (paused && log?.trigger === 'auto') {
+    if (paused && log?.trigger === 'auto') {
       const suffix = setting('retry.enabled') ? ', will retry' : ' — automatic retries are off';
       throw new Error(`WATI API usage limit exceeded (429) — sending paused until ${paused.toISOString()}${suffix}`);
-    } else {
-      try {
-        data = await postTemplate(digits, payload);
-      } catch (watiError) {
-        const isQuotaError = Boolean(watiError?.rateLimited) || /\b429\b|usage limit/i.test(String(watiError?.message || ''));
-        if (isQuotaError && wahaFailover) {
-          console.warn(`[whatsapp] WATI hit API limit — failing over to WAHA for +${digits}`);
-          data = await sendViaWahaFailover(watiError.message);
-        } else {
-          throw watiError;
-        }
-      }
     }
+    const data = await postTemplate(digits, payload);
     await logSendResult(logId, { ok: true, response: data }).catch(() => {});
     // logId: the WhatsApp Monitor record, so the caller can follow its ticks.
     return { ...data, logId };
@@ -216,7 +150,7 @@ async function postTemplate(digits, payload) {
     method: 'POST',
     headers: {
       Authorization: config.wati.accessToken,
-      'Content-Type': 'application/json-patch+json',
+      'Content-Type': 'application/json',
       Accept: 'application/json',
       'User-Agent': USER_AGENT,
     },

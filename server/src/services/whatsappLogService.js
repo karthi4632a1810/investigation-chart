@@ -20,7 +20,6 @@ import { config } from '../config.js';
 import { getMongoCollection } from './mongo.js';
 import { countWatiCall, noteWatiOk, noteWatiRateLimited, statusChecksLeftToday, statusChecksPerDay, watiPausedUntil } from './watiBudget.js';
 import { setting } from './appSettingsService.js';
-import { extractWahaMessageId, setWahaSessionState } from './wahaService.js';
 
 const COLLECTION = 'whatsapp_messages';
 const POLL_INTERVAL_MS = 60 * 1000;
@@ -52,7 +51,6 @@ async function collection() {
     c.createIndex({ createdAt: -1 }),
     c.createIndex({ status: 1, createdAt: -1 }),
     c.createIndex({ watiMessageId: 1 }, { sparse: true }),
-    c.createIndex({ wahaMessageId: 1 }, { sparse: true }),
     c.createIndex({ reportDate: 1, regNo: 1 }),
   ]).catch(() => { });
   await indexesReady;
@@ -155,30 +153,22 @@ export async function logSendResult(id, { ok, error, response }) {
   const c = await collection();
   const _id = new ObjectId(id);
   if (ok) {
-    const isWaha = response?.provider === 'waha';
-    const wahaId = isWaha ? extractWahaMessageId(response) || response?.wahaMessageId || null : null;
     const ids = [
       response?.local_message_id,
       response?.localMessageId,
-      response?.id,
+      response?.whatsapp_message_id,
+      response?.whatsappMessageId,
+      response?.message_id,
       response?.messageId,
-      wahaId,
+      response?.id,
       response?.model?.ids,
-      Array.isArray(response?.receivers) ? response.receivers.map((r) => r?.localMessageId) : null,
+      Array.isArray(response?.receivers) ? response.receivers.map((r) => r?.localMessageId || r?.local_message_id) : null,
     ]
       .flat()
       .filter((v) => typeof v === 'string' && v);
     const metaFields = {
-      provider: isWaha ? 'waha' : 'wati',
+      provider: 'wati',
       validWhatsAppNumber: response?.validWhatsAppNumber ?? response?.receivers?.[0]?.isValidWhatsAppNumber ?? null,
-      ...(isWaha
-        ? {
-            wahaMessageId: wahaId,
-            wahaSession: response?.wahaSession || null,
-            wahaChatId: response?.wahaChatId || null,
-            failoverReason: response?.failoverReason || null,
-          }
-        : {}),
       ...(ids.length ? { watiSendIds: ids } : {}),
     };
     const clearFailureFields = {
@@ -189,15 +179,12 @@ export async function logSendResult(id, { ok, error, response }) {
       notOnWhatsApp: false,
       rateLimited: false,
     };
-    const acceptedNote = isWaha
-      ? `Sent via WAHA failsafe${response?.failoverReason ? ` (${String(response.failoverReason).slice(0, 120)})` : ''}`
-      : 'Accepted by WATI';
     // A webhook can get here first and move the record past "sent" — don't undo it.
     const moved = await c.updateOne(
       { _id, status: 'pending' },
       {
         $set: { status: 'sent', acceptedAt: now, ...metaFields, ...clearFailureFields },
-        $push: { history: { status: 'sent', at: now, source: isWaha ? 'waha' : 'app', note: acceptedNote } },
+        $push: { history: { status: 'sent', at: now, source: 'app', note: 'Accepted by WATI' } },
       },
     );
     if (!moved.matchedCount) {
@@ -244,8 +231,6 @@ export async function logRetryStart(id, { auto = false, triggeredBy, toNumber } 
         nextRetryAt: null,
         watiMessageId: null,
         watiStatus: null,
-        wahaMessageId: null,
-        wahaStatus: null,
         provider: null,
         whatsappMessageId: null,
         watiLocalMessageId: null,
@@ -418,7 +403,7 @@ export async function pollWhatsAppStatuses({ force = false } = {}) {
     const c = await collection();
     const now = new Date();
     const since = new Date(now.getTime() - POLL_WINDOW_DAYS * 86400_000);
-    const open = { createdAt: { $gte: since }, status: { $in: ['sent', 'delivered'] }, provider: { $ne: 'waha' } };
+    const open = { createdAt: { $gte: since }, status: { $in: ['sent', 'delivered'] } };
     const due = force ? open : { ...open, $or: [{ nextCheckAt: { $exists: false } }, { nextCheckAt: { $lte: now } }] };
     const docs = await c.find(due).sort({ nextCheckAt: 1, createdAt: 1 }).limit(200).toArray();
     const byNumber = new Map();
@@ -514,7 +499,7 @@ export async function checkMessageStatus(id, { ask = true } = {}) {
   const c = await collection();
   const doc = await c.findOne({ _id: new ObjectId(id) });
   if (!doc) return null;
-  const open = ['sent', 'delivered'].includes(doc.status) && doc.provider !== 'waha';
+  const open = ['sent', 'delivered'].includes(doc.status);
   const recent = Date.now() - (lastSingleCheck.get(id) || 0) < 30_000;
   if (ask && open && !recent && !watiPausedUntil() && config.wati.endpoint && config.wati.accessToken) {
     lastSingleCheck.set(id, Date.now());
@@ -606,9 +591,15 @@ export async function handleWatiWebhook(rawEvent) {
     .catch(() => { });
 
   const c = await collection();
-  const ids = [event.whatsappMessageId, event.localMessageId, event.local_message_id, event.id, event.messageId].filter(
-    (v) => typeof v === 'string' && v,
-  );
+  const ids = [
+    event.whatsappMessageId,
+    event.whatsapp_message_id,
+    event.localMessageId,
+    event.local_message_id,
+    event.id,
+    event.messageId,
+    event.message_id,
+  ].filter((v) => typeof v === 'string' && v);
   let doc = ids.length
     ? await c.findOne({
       $or: [{ whatsappMessageId: { $in: ids } }, { watiLocalMessageId: { $in: ids } }, { watiMessageId: { $in: ids } }, { watiSendIds: { $in: ids } }],
@@ -635,11 +626,12 @@ export async function handleWatiWebhook(rawEvent) {
   }
   if (!doc) return { matched: false, reason: 'no matching message' };
 
+  const waMsgId = event.whatsappMessageId || event.whatsapp_message_id;
   const localId = event.localMessageId || event.local_message_id;
   const extra = {
     watiStatus: event.statusString || null,
     lastWebhookAt: new Date(),
-    ...(event.whatsappMessageId ? { whatsappMessageId: event.whatsappMessageId } : {}),
+    ...(waMsgId ? { whatsappMessageId: waMsgId } : {}),
     ...(localId ? { watiLocalMessageId: localId } : {}),
     ...(event.id && !doc.watiMessageId ? { watiMessageId: event.id } : {}),
   };
@@ -659,77 +651,6 @@ export async function handleWatiWebhook(rawEvent) {
     extra,
   });
   return { matched: true, id: String(doc._id), status, changed };
-}
-
-// ---- WAHA webhooks (message.ack, session.status, message) -------------------
-
-let lastWahaWebhookAt = null;
-let wahaWebhookEventsSinceStart = 0;
-
-function wahaAckToStatus(payload = {}) {
-  const ack = payload.ack;
-  const name = String(payload.ackName || '').toUpperCase();
-  if (ack === -1 || name === 'ERROR' || name === 'FAILED') return 'failed';
-  if (ack === 3 || ack === 4 || name === 'READ' || name === 'PLAYED') return 'read';
-  if (ack === 2 || name === 'DEVICE' || name === 'DELIVERED') return 'delivered';
-  if (ack === 1 || name === 'SERVER' || name === 'SENT') return 'sent';
-  return null;
-}
-
-/**
- * Handles WAHA session webhooks configured via Guide section 7:
- *  - message.ack: delivery / read ticks (SERVER=1, DEVICE=2, READ=3, PLAYED=4)
- *  - session.status: live session health (WORKING, FAILED, SCAN_QR_CODE, STOPPED)
- *  - message / message.any: tracked as webhook activity
- */
-export async function handleWahaWebhook(rawEvent = {}) {
-  const event = String(rawEvent?.event || '').trim();
-  const payload = rawEvent?.payload || {};
-  lastWahaWebhookAt = new Date();
-  wahaWebhookEventsSinceStart += 1;
-
-  if (event === 'session.status') {
-    const state = String(payload?.status || '').trim() || 'UNKNOWN';
-    setWahaSessionState(state, { session: rawEvent?.session || undefined, error: state === 'WORKING' ? null : `Session is ${state}` });
-    if (state !== 'WORKING') console.warn(`[waha] session status changed to ${state}`);
-    return { ok: true, event, status: state, matched: false };
-  }
-
-  if (event === 'message.ack') {
-    const status = wahaAckToStatus(payload);
-    if (!status) return { ok: true, event, matched: false, reason: 'unmapped ack' };
-    const msgId = extractWahaMessageId(payload) || (typeof payload.id === 'string' ? payload.id : null);
-    if (!msgId) return { ok: true, event, matched: false, reason: 'missing message id' };
-    const c = await collection();
-    const doc = await c.findOne({ $or: [{ wahaMessageId: msgId }, { watiSendIds: msgId }] });
-    if (!doc) return { ok: true, event, matched: false, reason: 'no matching message' };
-
-    const ts = Number(payload.timestamp);
-    const at = Number.isFinite(ts) && ts > 0 ? new Date(ts * (ts < 1e12 ? 1000 : 1)) : new Date();
-    const extra = {
-      wahaStatus: payload.ackName || String(payload.ack ?? status),
-      lastWebhookAt: new Date(),
-    };
-    if (status === 'failed') {
-      extra.error = 'WAHA reported message delivery failure';
-      extra.failedDetail = extra.error;
-      extra.nextRetryAt = null;
-      extra.autoRetry = false;
-    }
-    const changed = await applyStatus(c, doc, status, {
-      at,
-      source: 'waha-webhook',
-      note: `WAHA ack: ${extra.wahaStatus}`,
-      extra,
-    });
-    return { ok: true, event, matched: true, id: String(doc._id), status, changed };
-  }
-
-  return { ok: true, event: event || 'unknown', matched: false };
-}
-
-export function getWahaWebhookState() {
-  return { lastEventAt: lastWahaWebhookAt, eventsSinceStart: wahaWebhookEventsSinceStart };
 }
 
 /** Clears queued automatic retries when the retry system is turned off. */

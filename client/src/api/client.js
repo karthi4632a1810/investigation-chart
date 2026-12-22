@@ -163,7 +163,7 @@ export async function fetchWatiSettings() {
   const res = await apiFetch(`${API_BASE}/wati/settings`);
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || 'Failed to load WATI settings');
-  return { ...data.settings, waha: data.waha || null };
+  return data.settings;
 }
 
 export async function updateWatiSettings(payload) {

@@ -30,17 +30,14 @@ export function istDay(date = new Date()) {
   return new Date(date.getTime() + 330 * 60_000).toISOString().slice(0, 10);
 }
 
-/** kind: 'send' | 'status' | 'other' | 'wahaSend' | 'wahaFailed' */
+/** kind: 'send' | 'status' | 'other' */
 export async function countWatiCall(kind, { rateLimited = false } = {}) {
   const inc = { [kind]: 1 };
   if (rateLimited) inc.rateLimited = 1;
   const c = await getMongoCollection(COLLECTION);
   const now = new Date();
-  const isWaha = kind === 'wahaSend' || kind === 'wahaFailed';
   // Whichever came last tells whether WATI is accepting calls right now.
-  // WAHA failsafe sends do not reset WATI's 429 status.
-  const set = { updatedAt: now };
-  if (!isWaha) set[rateLimited ? 'lastRefusedAt' : 'lastOkAt'] = now;
+  const set = { updatedAt: now, [rateLimited ? 'lastRefusedAt' : 'lastOkAt']: now };
   await c.updateOne({ _id: istDay() }, { $inc: inc, $set: set }, { upsert: true });
 }
 
@@ -94,10 +91,8 @@ export async function watiUsage() {
         status: acc.status + (r.status || 0),
         other: acc.other + (r.other || 0),
         rateLimited: acc.rateLimited + (r.rateLimited || 0),
-        wahaSend: acc.wahaSend + (r.wahaSend || 0),
-        wahaFailed: acc.wahaFailed + (r.wahaFailed || 0),
       }),
-      { retry: 0, send: 0, status: 0, other: 0, rateLimited: 0, wahaSend: 0, wahaFailed: 0 },
+      { retry: 0, send: 0, status: 0, other: 0, rateLimited: 0 },
     );
   const withTotal = (s) => ({ ...s, total: s.send + s.status + s.other });
   const latest = (key) => rows.map((r) => r[key]).filter(Boolean).sort((a, b) => b - a)[0] || null;

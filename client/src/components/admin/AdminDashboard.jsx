@@ -348,12 +348,10 @@ function MessageDrawer({ id, onClose, onChanged, readOnly = false, retryEnabled 
               {message.reportDate && <div><dt>Report date</dt><dd>{dmy(message.reportDate)}</dd></div>}
               {message.department && <div><dt>Department</dt><dd>{message.department}</dd></div>}
               <div><dt>Mode</dt><dd>{message.trigger === 'imported' ? '—' : message.liveMode ? 'Live' : 'Test / manual'}</dd></div>
-              <div><dt>Provider</dt><dd>{message.provider === 'waha' ? 'WAHA (self-hosted failsafe)' : 'WATI'}</dd></div>
               <div><dt>Template</dt><dd>{message.template || '—'}</dd></div>
-              <div><dt>{message.provider === 'waha' ? 'WAHA status' : 'WATI status'}</dt><dd>{message.provider === 'waha' ? (message.wahaStatus || '—') : (message.watiStatus || '—')}</dd></div>
+              <div><dt>WATI status</dt><dd>{message.watiStatus || '—'}</dd></div>
               <div><dt>Last checked</dt><dd>{formatTime(message.lastCheckedAt)}</dd></div>
               {message.watiMessageId && <div><dt>WATI message id</dt><dd className="wa-mono">{message.watiMessageId}</dd></div>}
-              {message.wahaMessageId && <div><dt>WAHA message id</dt><dd className="wa-mono">{message.wahaMessageId}</dd></div>}
             </dl>
             {!readOnly && (
             <button type="button" className="btn btn-secondary wa-check" onClick={checkNow} disabled={checking}>
@@ -689,12 +687,10 @@ function CopyField({ value }) {
 function WatiCard({ info, now, readOnly = false, retryEnabled = false }) {
   const [showSetup, setShowSetup] = useState(false);
   if (!info) return null;
-  const { usage, poll, link, webhookPath, waha, wahaWebhookPath } = info;
+  const { usage, poll, link, webhookPath } = info;
   const webhookUrl = `${link?.baseUrl || window.location.origin}${webhookPath}`;
-  const wahaWebhookUrl = wahaWebhookPath ? `${link?.baseUrl || window.location.origin}${wahaWebhookPath}` : '';
   const paused = usage?.pausedUntil || poll?.pausedUntil;
   const hooked = poll?.webhook?.active;
-  const wahaOk = Boolean(waha?.configured && waha?.failoverEnabled && waha?.status === 'WORKING');
   const fmt = (n) => Number(n || 0).toLocaleString('en-IN');
 
   return (
@@ -763,27 +759,6 @@ function WatiCard({ info, now, readOnly = false, retryEnabled = false }) {
             )}
           </div>
         </div>
-
-        <div className={`wa-wati-item ${wahaOk ? 'is-ok' : 'is-warn'}`}>
-          <span className="wa-wati-icon">{wahaOk ? <CheckIcon size={16} /> : <AlertIcon size={16} />}</span>
-          <div>
-            <b>WAHA failsafe (429 backup)</b>
-            {!waha?.configured ? (
-              <span>Not configured yet — set <code>WAHA_API_KEY</code> in <code>.env</code> so sends fall back to self-hosted WAHA when WATI hits 429.</span>
-            ) : (
-              <>
-                <span>
-                  {waha.failoverEnabled ? 'Active' : 'Disabled in Settings'} · session <code>{waha.session}</code>: <b>{waha.status || 'UNKNOWN'}</b>
-                </span>
-                <span>
-                  WAHA sends today: {fmt(usage?.today?.wahaSend)} · this month: {fmt(usage?.month?.wahaSend)}
-                  {waha?.webhook?.lastEventAt ? ` · webhook ${timeAgo(waha.webhook.lastEventAt, now)}` : ''}
-                </span>
-                {waha.error && waha.status !== 'WORKING' && <span className="wa-wati-warn">{waha.error}</span>}
-              </>
-            )}
-          </div>
-        </div>
       </div>
 
       {showSetup && (
@@ -799,14 +774,6 @@ function WatiCard({ info, now, readOnly = false, retryEnabled = false }) {
             </li>
             <li>Send any report. This card turns green on the first event, and status checks stop by themselves.</li>
           </ol>
-          {wahaWebhookUrl && (
-            <>
-              <p className="wa-wati-note">
-                <b>WAHA failsafe webhook</b> (tracks delivery/read ticks when WATI fails over to WAHA):
-              </p>
-              <CopyField value={wahaWebhookUrl} />
-            </>
-          )}
           {!webhookUrl.startsWith('https://') && <p className="wa-wati-note">If WATI asks for an https address, set up HTTPS first; the URL above then changes to https.</p>}
           <p className="wa-wati-note">Keep this URL private: anyone who has it can post status updates.</p>
         </div>

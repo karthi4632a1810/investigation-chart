@@ -53,35 +53,25 @@ export const config = {
     address: process.env.HOSPITAL_ADDRESS,
   },
   wati: {
+    // WATI API base URL — direct tenant URL (https://live-mt-server.wati.io/123456)
+    // or APIMAN gateway route (https://apiman.mapims.edu.in/wati/<APPNAME>).
     // Prefer root .env WATI_* overrides when non-empty; fall back to server/.env keys.
     endpoint: firstNonEmpty(process.env.WATI_URL, process.env.API_ENDPOINT)?.replace(/\/+$/, ''),
-    // Root .env may pass a bare JWT (`WATI_TOKEN`) while server/.env passes `Bearer <jwt>`.
+    // Full "Bearer <token-or-app-password>" header value (root .env may pass a bare value).
     accessToken: normalizeBearer(firstNonEmpty(process.env.WATI_TOKEN, process.env.WATI_ACCESS_TOKEN)),
     templateId: firstNonEmpty(process.env.WATI_TEMPLATE_NAME, process.env.WATI_TEMPLATE_ID) || 'mapims_lab_rpt',
     testPhone: firstNonEmpty(process.env.WATI_TEST_PHONE),
     sendEnabled: parseOptionalBool(process.env.WATI_SEND_ENABLED),
     testMode: parseOptionalBool(process.env.WATI_TEST_MODE),
   },
-  // Self-hosted WAHA (Core, WEBJS engine) failover when WATI hits 429 / quota limit
-  waha: {
-    baseUrl: (firstNonEmpty(process.env.WAHA_BASE_URL) || 'http://179.67.196.81:2007').replace(/\/+$/, ''),
-    apiKey: firstNonEmpty(process.env.WAHA_API_KEY),
-    session: firstNonEmpty(process.env.WAHA_SESSION) || 'tenant_mapims',
-    webhookSecret: firstNonEmpty(process.env.WAHA_WEBHOOK_SECRET),
-    checkExists: parseOptionalBool(process.env.WAHA_CHECK_EXISTS) ?? true,
-    failoverEnabled: parseOptionalBool(process.env.WAHA_FAILOVER_ENABLED),
-    preferPdfBase64: parseOptionalBool(process.env.WAHA_PDF_BASE64) ?? true,
-    // null = use the "WAHA: wait between messages" setting (60 s by default).
-    sendDelayMs: (() => {
-      const raw = process.env.WAHA_SEND_DELAY_MS;
-      if (raw === undefined || raw === '') return null;
-      const n = Number(raw);
-      return Number.isFinite(n) && n >= 0 ? Math.floor(n) : null;
-    })(),
+  // Used by Ask AI (assistantService.js): Groq first, Gemini as backup.
+  groq: {
+    apiKey: firstNonEmpty(process.env.GROQ_API_KEY, process.env.GROQ_API),
+    endpoint: (firstNonEmpty(process.env.GROQ_API_ENDPOINT) || 'https://api.groq.com/openai/v1').replace(/\/+$/, ''),
   },
-  // Used by Ask AI assistantService.js as Gemini fallback if enabled
   gemini: {
-    apiKey: process.env.GEMINI_API_KEY,
-    model: process.env.GEMINI_MODEL || 'gemini-3.6-flash',
+    apiKey: firstNonEmpty(process.env.GEMINI_API_KEY),
+    endpoint: (firstNonEmpty(process.env.GEMINI_API_ENDPOINT) || 'https://generativelanguage.googleapis.com/v1beta').replace(/\/+$/, ''),
+    model: firstNonEmpty(process.env.GEMINI_MODEL) || 'gemini-3.5-flash-lite',
   },
 };
