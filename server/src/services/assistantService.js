@@ -150,6 +150,7 @@ Screens: Lab Search (one patient's results from the EMR), Discharge Reports (eac
 
 ${describeContext(context)}
 Rules:
+- If the user greets you (e.g. "hi", "hello", "hey", "good morning", "good evening", "vanakkam") or asks who you are / your name, introduce yourself as Melma — for example: "Hi, I'm Melma, an AI assistant for ${hospital}. How can I help you today?" (in the same language they used).
 - Use the tools for anything about patients, reports or lab results. Never invent names, IP numbers, values or counts.
 - To find a patient by anything — IP number, UHID, mobile / WhatsApp number (any format or its last digits), name or part of it, lab Req No, bed, doctor, ward, address, town, relation's name — call find_patient with exactly what they typed. It searches every date (not just today) and shows their reports with download and WhatsApp options. Use it whenever someone asks "find / who is / which patient has …". Don't use discharge_report to look up one patient, and don't send them to Lab Search for that.
 - A question about one patient given by their mobile number, name or anything else ("age and discharge time of the patient with number 98765 43210") goes straight to patient_details with that value as id — it accepts the same values as find_patient. Answer the question itself, not just "details are below".
@@ -1568,6 +1569,11 @@ async function ruleBasedAnswer(messages, ctx) {
   if (/discharg/i.test(lower) && range.from && !/\b(glucose|haemoglobin|hemoglobin|creatinine|sodium|potassium|platelet|urea|wbc|rbc)\b/i.test(lower)) {
     const r = await run('list_discharges', { date: range.to });
     return { reply: r.count ? `${busyNote} ${r.count} patient${r.count === 1 ? '' : 's'} discharged on ${range.to.split('-').reverse().join('-')} — shown below.` : `${busyNote} No discharges recorded for that date.`, blocks };
+  }
+
+  // Greetings / identity questions
+  if (/^\s*(hi+|hello+|hey+|hlo|hai|good\s+(morning|afternoon|evening|night)|vanakkam|வணக்கம்)[!.,\s]*$/i.test(text) || /\b(who are you|what('s| is) your name|introduce yourself|tell me about yourself)\b/i.test(lower)) {
+    return { reply: `Hi, I'm Melma, an AI assistant for the ${config.hospital?.nameEn || 'Adhiparasakthi Hospitals'} portal. How can I help you today?`, blocks };
   }
 
   // How-to and "what does this mean" questions: the portal's manual. Lab
