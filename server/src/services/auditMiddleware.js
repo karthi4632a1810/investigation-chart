@@ -25,7 +25,7 @@ function lastQuestion(messages) {
   return short([...(Array.isArray(messages) ? messages : [])].reverse().find((m) => m?.role === 'user')?.content || '', 500);
 }
 
-const SETTING_LABELS = { liveEnabled: 'Live mode', fixedNumber: 'test number', secondParam: 'extra line', confirmBeforeSend: 'confirm number popup', labReportTemplate: 'Ask AI lab template' };
+const SETTING_LABELS = { liveEnabled: 'Live mode', fixedNumber: 'test number', secondParam: 'extra line', confirmBeforeSend: 'confirm number popup', labReportTemplate: 'ASK Melma lab template' };
 const describeSettings = (body = {}) =>
   Object.entries(body)
     .filter(([k]) => SETTING_LABELS[k])
@@ -109,12 +109,12 @@ const RULES = [
     details: { ok, to: short(body.sentTo, 20), message: short(req.body?.message, 200), error: ok ? undefined : short(body.error, 200) },
   })],
   ['GET', new RegExp(`^/api/assistant/export/${SEG}/${SEG}\\.(pdf|xlsx|csv)$`), 'export', ({ req, m, ok }) =>
-    ok ? { screen: 'ai', details: { what: `Ask AI results (${short(req.query.name, 60)})`, format: m[1] } } : null],
+    ok ? { screen: 'ai', details: { what: `ASK Melma results (${short(req.query.name, 60)})`, format: m[1] } } : null],
   ['GET', new RegExp(`^/api/assistant/lookup/${SEG}/${SEG}\\.pdf$`), 'lab_lookup_open', ({ req, ok }) => (ok ? { screen: 'ai', details: { name: short(req.query.name, 60) } } : null)],
   ['POST', new RegExp(`^/api/assistant/lookup/${SEG}/${SEG}/whatsapp$`), 'whatsapp_share', ({ req, body, ok }) => ({
     screen: 'ai',
     target: { uhid: short(req.body?.patientId, 20), patientName: short(req.body?.name, 60) },
-    details: { ok, what: 'lab report (Ask AI lookup)', to: short(body.sentTo, 20), error: ok ? undefined : short(body.error, 200) },
+    details: { ok, what: 'lab report (ASK Melma lookup)', to: short(body.sentTo, 20), error: ok ? undefined : short(body.error, 200) },
   })],
 
   ['POST', /^\/api\/users$/, 'user_create', ({ req, ok }) => (ok ? { screen: 'users', details: { username: short(req.body?.username, 40) } } : null)],

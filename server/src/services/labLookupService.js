@@ -115,7 +115,7 @@ export async function sendLookupWhatsApp({ day, lookupId, toNumber, name, id, tr
       via: 'assistant',
       triggeredBy: triggeredBy || 'staff',
       document: 'other',
-      documentLabel: 'Lab Report (Ask AI)',
+      documentLabel: 'Lab Report (ASK Melma)',
       patientName: name || clean,
       recipientName: name || 'Patient',
       uhid: clean.startsWith('IP') ? null : clean,

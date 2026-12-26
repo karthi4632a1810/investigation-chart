@@ -106,7 +106,7 @@ function describeAccess(a) {
   if (none.length) lines.push(`- This user has no access to: ${none.join(', ')}. If they ask for those, say their account doesn't include it and the super admin can add it.`);
   if (readOnly.length) lines.push(`- Read-only for this user: ${readOnly.join(', ')}.`);
   if (a.documents !== 'both') lines.push(`- This user only sees ${a.documents === 'lab' ? 'lab reports' : 'discharge summaries'}.`);
-  if (a.ai !== 'act') lines.push('- This user can ask questions but not send or share on WhatsApp from Ask AI.');
+  if (a.ai !== 'act') lines.push('- This user can ask questions but not send or share on WhatsApp from ASK Melma.');
   return lines.join('\n');
 }
 
@@ -143,7 +143,7 @@ function describeContext(context) {
 function systemPrompt(context = {}) {
   const today = todayIst();
   const hospital = config.hospital?.nameEn || 'Adhiparasakthi Hospitals';
-  return `You are the help assistant inside the ${hospital} Diagnostics Summary Portal, used by hospital staff.
+  return `You are ASK Melma, the help assistant inside the ${hospital} Diagnostics Summary Portal, used by hospital staff.
 Today is ${today.weekday}, ${today.iso} (India time). Resolve "today", "yesterday", "last week", "this month" etc. from this date. Tool dates are YYYY-MM-DD; in replies write dates as DD-MM-YYYY.
 
 Screens: Lab Search (one patient's results from the EMR), Discharge Reports (each discharged patient's Lab Report + Discharge Summary PDFs, made every ${setting('discharge.checkMinutes')} minutes; WhatsApp button), Lab Finder (lab values across patients, exports), WATI Settings (Test mode / Live), WhatsApp Monitor (/admin: every WhatsApp message, delivered/read/failed, WATI quota).
@@ -1298,7 +1298,7 @@ async function ruleBasedAnswer(messages, ctx) {
     if (outcome.block) blocks.push(outcome.block);
     return outcome.forModel;
   };
-  const busyNote = 'The AI helper is busy right now, so I ran a direct search.';
+  const busyNote = 'ASK Melma is busy right now, so I ran a direct search.';
 
   // Test WhatsApp message: "send a test message" → message? → number? → card → Send / yes.
   const lastAssistant = String(
@@ -1606,7 +1606,7 @@ async function ruleBasedAnswer(messages, ctx) {
   }
 
   return {
-    reply: `The AI helper is busy right now. Try a direct question like "IP07028148 lab report", "discharges on ${isoDaysAgo(1).split('-').reverse().join('-')}" or "urine glucose negative last week" — or use Lab Finder.`,
+    reply: `ASK Melma is busy right now. Try a direct question like "IP07028148 lab report", "discharges on ${isoDaysAgo(1).split('-').reverse().join('-')}" or "urine glucose negative last week" — or use Lab Finder.`,
     blocks,
   };
 }

@@ -39,7 +39,7 @@ const CHIP_ORDER = ['pending', 'sent', 'delivered', 'read', 'failed', 'nowa'];
 
 const DOCUMENT_LABEL = { lab: 'Lab report', summary: 'Discharge summary', lab_results: 'Lab results list', other: 'Other' };
 const TRIGGER_LABEL = { auto: 'Automatic (live)', manual: 'Manual click', share: 'Shared to a number', imported: 'Imported history' };
-const VIA_LABEL = { assistant: 'Ask AI', lab_finder: 'Lab Finder', reports: 'Discharge Reports' };
+const VIA_LABEL = { assistant: 'ASK Melma', lab_finder: 'Lab Finder', reports: 'Discharge Reports' };
 
 const PRESETS = [
   { id: 'today', label: 'Today' },

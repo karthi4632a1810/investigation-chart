@@ -16,7 +16,7 @@ const CATEGORY = {
   report: { label: 'Reports & PDFs', color: '#0d9488' },
   whatsapp: { label: 'WhatsApp', color: '#16a34a' },
   export: { label: 'Downloads', color: '#7c3aed' },
-  ai: { label: 'Ask AI', color: '#db2777' },
+  ai: { label: 'ASK Melma', color: '#db2777' },
   settings: { label: 'Settings', color: '#ea580c' },
   users: { label: 'Users', color: '#b45309' },
   audit: { label: 'Audit', color: '#0b2956' },
@@ -28,7 +28,7 @@ const TABS = [
   ['people', 'People'],
   ['departments', 'Departments'],
   ['sessions', 'Sessions'],
-  ['ai', 'AI chats'],
+  ['ai', 'ASK Melma chats'],
 ];
 const PRESETS = [
   ['today', 'Today'],
@@ -248,7 +248,7 @@ export default function AuditLog({ canExport = true }) {
         </div>
         <div className="al-hero-text">
           <h2>Audit log</h2>
-          <p>Every sign-in, screen, click, WhatsApp, PDF and Ask AI question: who, what and when.</p>
+          <p>Every sign-in, screen, click, WhatsApp, PDF and ASK Melma question: who, what and when.</p>
         </div>
         <div className="al-hero-actions">
           <button type="button" className="al-hero-btn" onClick={() => load()} disabled={loading}>
@@ -363,7 +363,7 @@ export default function AuditLog({ canExport = true }) {
           <div className="al-tile"><b>{fmtDur(t.hiddenMs)}</b><span>Away from the tab</span></div>
           <div className="al-tile"><b>{t.whatsappSends}</b><span>WhatsApp sent{t.whatsappCancels ? ` · ${t.whatsappCancels} cancelled` : ''}</span></div>
           <div className="al-tile"><b>{t.pdfs}</b><span>PDFs opened</span></div>
-          <div className="al-tile"><b>{t.aiQuestions}</b><span>Ask AI questions</span></div>
+          <div className="al-tile"><b>{t.aiQuestions}</b><span>ASK Melma questions</span></div>
           <div className={`al-tile ${t.failedLogins ? 'is-bad' : ''}`}><b>{t.failedLogins}</b><span>Failed sign-ins</span></div>
         </div>
       )}
@@ -547,7 +547,7 @@ export default function AuditLog({ canExport = true }) {
         {tab === 'ai' && (
           <div className="al-chats">
             {!chats && <div className="al-empty">Loading…</div>}
-            {chats && !chats.length && <div className="al-empty">No Ask AI questions in this range.</div>}
+            {chats && !chats.length && <div className="al-empty">No ASK Melma questions in this range.</div>}
             {(chats || []).map((c) => (
               <details key={c.id} className="al-chat">
                 <summary>

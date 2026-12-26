@@ -456,6 +456,6 @@ export async function downloadAuditExport(params, format) {
 
 /** A file Ask AI made from this chat's results. */
 export function chatExportUrl(file, download = false) {
-  const name = encodeURIComponent(file.filename || `ask-ai-results.${file.format}`);
+  const name = encodeURIComponent(file.filename || `ask-melma-results.${file.format}`);
   return `${API_BASE}/assistant/export/${file.day}/${file.id}.${file.format}?name=${name}${download ? '&download=1' : ''}`;
 }

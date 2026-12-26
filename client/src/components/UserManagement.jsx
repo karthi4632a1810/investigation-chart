@@ -365,7 +365,7 @@ function UserEditor({ model, user, onClose, onSaved, onResetPassword }) {
             <div className="um-feature">
               <div className="um-feature-text">
                 <b>
-                  <SparklesIcon size={14} /> Ask AI
+                  <SparklesIcon size={14} /> ASK Melma
                 </b>
                 <span>Chat assistant — only ever shows what this user's screens allow.</span>
               </div>
@@ -480,7 +480,7 @@ function UserEditor({ model, user, onClose, onSaved, onResetPassword }) {
               )) : <span className="um-muted">No screens — they couldn't do anything after signing in.</span>}
             </div>
             <div className="um-preview-meta">
-              <span>Ask AI: {AI_LABEL[p.ai]}</span>
+              <span>ASK Melma: {AI_LABEL[p.ai]}</span>
               <span>WhatsApp button: {p.whatsappButton && p.screens.reports === 'write' ? 'On' : 'Off'}</span>
               <span>{DOC_LABEL[p.documents]}</span>
               <span>{describeSchedule(p.schedule)}</span>

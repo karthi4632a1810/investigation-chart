@@ -36,7 +36,7 @@ export const SCREENS = [
   { id: 'labFinder', label: 'Lab Finder', write: 'Share result lists on WhatsApp' },
   { id: 'wati', label: 'WATI Settings', write: 'Change Test / Live mode, the test number and the extra line' },
   { id: 'monitor', label: 'WhatsApp Monitor', write: 'Retry failed messages and ask WATI for the latest ticks' },
-  { id: 'audit', label: 'Audit Log', write: null, note: "Everyone's sign-ins, screens, clicks and Ask AI chats" },
+  { id: 'audit', label: 'Audit Log', write: null, note: "Everyone's sign-ins, screens, clicks and ASK Melma chats" },
 ];
 const SCREEN_IDS = SCREENS.map((s) => s.id);
 const LEVELS = ['none', 'read', 'write'];
@@ -63,7 +63,7 @@ export const PRESETS = [
   {
     id: 'doctor',
     label: 'Doctor',
-    description: 'Reads reports and lab results, can ask AI',
+    description: 'Reads reports and lab results, can use ASK Melma',
     permissions: {
       screens: screens({ search: 'read', reports: 'read', labFinder: 'read' }),
       ai: 'ask',

@@ -201,11 +201,11 @@ export function describe(e) {
     case 'export':
       return `Downloaded ${d.what || 'an export'}${d.format ? ` as ${String(d.format).toUpperCase()}` : ''}`;
     case 'ai_open':
-      return 'Opened Ask AI';
+      return 'Opened ASK Melma';
     case 'ai_close':
-      return 'Closed Ask AI';
+      return 'Closed ASK Melma';
     case 'ai_new_chat':
-      return 'Started a new Ask AI chat';
+      return 'Started a new ASK Melma chat';
     case 'ai_question':
       return `Asked AI: “${String(d.question || '').slice(0, 160)}”`;
     case 'lab_lookup_open':

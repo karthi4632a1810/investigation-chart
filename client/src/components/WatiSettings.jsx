@@ -325,9 +325,9 @@ export default function WatiSettings({ readOnly = false }) {
             <div className="wati-panel-head">
               <div>
                 <h3>
-                  <label htmlFor="wati-lab-template">Template for Ask AI lab reports</label>
+                  <label htmlFor="wati-lab-template">Template for ASK Melma lab reports</label>
                 </h3>
-                <p>Used when Ask AI sends a lab report it found in the EMR (OP patients too).</p>
+                <p>Used when ASK Melma sends a lab report it found in the EMR (OP patients too).</p>
               </div>
               <SavedTick show={savedField === 'template'} />
             </div>

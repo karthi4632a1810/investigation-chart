@@ -85,7 +85,7 @@ export default function ProfileMenu({ me, onLogout }) {
                     </li>
                   ))}
                   <li>
-                    <span>Ask AI</span>
+                    <span>ASK Melma</span>
                     <em>{AI[p.ai]}</em>
                   </li>
                   <li>

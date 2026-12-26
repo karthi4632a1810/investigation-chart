@@ -37,8 +37,8 @@ Screens: Lab Search, Discharge Reports, Lab Finder, WATI Settings, Monitor (What
   {
     id: 'navigation',
     title: 'Header, tabs and the profile menu',
-    keywords: 'header tabs navigation menu top bar missing tab hidden lab finder monitor ask ai profile avatar name logout sign out where',
-    text: `Top bar: hospital name on the left; the tabs this account may open (Lab Search, Discharge Reports, Lab Finder, WATI Settings, Monitor, Audit Log, and Users and Settings for the super admin); on the right the profile button (initials + name). A tab or the Ask AI button that's missing means the account doesn't include it — the super admin can add it, or it is switched off for everyone in Master Settings. A coloured bar at the top of the page is an announcement from the super admin; a grey dashed "Read-only mode" bar means the portal is under maintenance (view only). The profile button shows your access, your access hours, Change password and Sign out. /admin opens the WhatsApp Monitor and /users the user list directly.`,
+    keywords: 'header tabs navigation menu top bar missing tab hidden lab finder monitor ask ai ask melma profile avatar name logout sign out where',
+    text: `Top bar: hospital name on the left; the tabs this account may open (Lab Search, Discharge Reports, Lab Finder, WATI Settings, Monitor, Audit Log, and Users and Settings for the super admin); on the right the profile button (initials + name). A tab or the ASK Melma button that's missing means the account doesn't include it — the super admin can add it, or it is switched off for everyone in Master Settings. A coloured bar at the top of the page is an announcement from the super admin; a grey dashed "Read-only mode" bar means the portal is under maintenance (view only). The profile button shows your access, your access hours, Change password and Sign out. /admin opens the WhatsApp Monitor and /users the user list directly.`,
   },
   {
     id: 'discharge-reports',
@@ -108,7 +108,7 @@ Screens: Lab Search, Discharge Reports, Lab Finder, WATI Settings, Monitor (What
 - Extra message line: optional text after "Attached: Lab Report" / "Attached: Discharge Summary". In Live mode every patient reads it — a red warning shows then; clear test notes.
 - Message preview: shows the WhatsApp message as the patient sees it, and the template name.
 - Before sending → Confirm the number first: the patient-card WhatsApp button shows the number in a popup to check or edit before sending.
-- Template for Ask AI lab reports: mapims_lab_rpt ("Your laboratory report is ready"), investigation_report, or investigation — used when Ask AI sends a lab report it found in the EMR.
+- Template for ASK Melma lab reports: mapims_lab_rpt ("Your laboratory report is ready"), investigation_report, or investigation — used when ASK Melma sends a lab report it found in the EMR.
 Each document is its own message (WhatsApp allows one file per template message). A summary with no patient data is never sent.`,
   },
   {
@@ -135,7 +135,7 @@ Each document is its own message (WhatsApp allows one file per template message)
     keywords: 'automatic auto send when trigger manual click share retry live test flow two messages order',
     text: `- Automatic (Live mode only, and "Send automatically in Live mode" on in Master Settings): as soon as each PDF is made in the regular EMR check, it's sent to the patient — lab report first, then the discharge summary.
 - Manual click: the round WhatsApp button on a card (Test mode → test number; Live → patient).
-- Share: from Lab Finder / Ask AI, to a number you type.
+- Share: from Lab Finder / ASK Melma, to a number you type.
 - Retry: automatic re-sends, or the Retry button in the Monitor.
 Every send is logged in the WhatsApp Monitor with who triggered it.`,
   },
@@ -224,9 +224,9 @@ To send sooner: ask WATI support to reset or raise the limit (more quota needs t
   },
   {
     id: 'ask-ai',
-    title: 'Ask AI (this assistant)',
-    keywords: 'ask ai assistant chat help what can you do privacy data sent',
-    text: `Ask AI (bottom right, for accounts with Ask AI turned on) can: find a patient's reports (IP number, UHID or name) with download and WhatsApp options; list discharges for a date; search lab results across patients (e.g. "urine glucose negative last week") and export them; take you to a screen; explain any screen, button or colour; and report live status — WATI quota and pauses, webhook, Test/Live mode, the 15-minute check, WhatsApp sent/delivered/read/failed counts and why a patient's message failed. Patient names and lab values stay in the portal; the AI service only sees counts and IDs. If the AI service is busy it answers from built-in rules.`,
+    title: 'ASK Melma (this assistant)',
+    keywords: 'ask melma melma ask ai assistant chat help what can you do privacy data sent',
+    text: `ASK Melma (bottom right, for accounts with ASK Melma turned on) can: find a patient's reports (IP number, UHID or name) with download and WhatsApp options; list discharges for a date; search lab results across patients (e.g. "urine glucose negative last week") and export them; take you to a screen; explain any screen, button or colour; and report live status — WATI quota and pauses, webhook, Test/Live mode, the 15-minute check, WhatsApp sent/delivered/read/failed counts and why a patient's message failed. Patient names and lab values stay in the portal; the AI service only sees counts and IDs. If the AI service is busy it answers from built-in rules.`,
   },
   {
     id: 'users-access',
@@ -235,19 +235,19 @@ To send sooner: ask WATI support to reset or raise the limit (more quota needs t
     text: `The super admin (the login in the server .env) manages everyone on the Users screen:
 - Add user: profile (name, username, designation, department, mobile, email, password — Generate makes one), then a role preset (Admin, Doctor, Nurse / ward staff, Lab staff, Front desk, View only) and adjust.
 - Screens: tick each screen the person may open, then View only, or View & send (View & edit on WATI Settings). View & send on Discharge Reports = Check Now and sending WhatsApp; on Lab Finder = sharing on WhatsApp; on the Monitor = Retry and "Check WATI now". View & edit on WATI Settings = changing mode, number and extra line. Lab Search is look-up only.
-- Ask AI: Off, Ask questions, or Ask + send (share / test messages). It only ever shows what the person's screens allow.
+- ASK Melma: Off, Ask questions, or Ask + send (share / test messages). It only ever shows what the person's screens allow.
 - WhatsApp button on patient cards: on or off (needs Discharge Reports View & send).
 - Reports shown: Both, Lab report only, or Discharge summary only — also limits what they can send.
 - Access hours: days and a from–to time (India time; overnight works). Outside them they can't sign in and an open session ends.
 - On the list: the switch disables an account; the key sets a new password; the arrow signs them out on every device; the bin deletes. Too many wrong passwords lock an account for a while (Master Settings → Sign-in & security; the lock icon unlocks it).
-Changes apply from the person's next click. Every rule is checked by the server too, not just hidden. Master Settings switches (e.g. the WhatsApp button or Ask AI off for everyone, read-only mode) sit above each person's own access.`,
+Changes apply from the person's next click. Every rule is checked by the server too, not just hidden. Master Settings switches (e.g. the WhatsApp button or ASK Melma off for everyone, read-only mode) sit above each person's own access.`,
   },
   {
     id: 'audit-log',
     title: 'Audit Log',
     keywords: 'audit log activity who did what when track tracking sign in sign out login logout session idle inactive tab away time clicks cancelled popup ai chats history department user report',
-    text: `The Audit Log (tab "Audit Log"; super admin, or anyone given access) records who did what and when: sign-ins (and failed ones), sign-outs and session length, every screen opened, discharge dates viewed, filters used, IDs copied, PDFs opened, each WhatsApp click — and whether the popup was sent (to which number, edited or not) or cancelled — retries, exports, settings and user changes, and every Ask AI question with its answer. Each session shows active time, idle time (no mouse or keyboard for 5+ minutes) and time away from the tab.
-Views: Timeline (click a row for details, a person to see only them, "Show this session"), People, Departments, Sessions (online now, signed out or closed without signing out) and AI chats (full conversations). Filter by dates, person, department, type and text; "Show tab switches & idle" adds those events. Download as Excel or CSV. How long records are kept, and whether tab switches and idle time are recorded, is set in Master Settings → Audit log (default a year). Opening or downloading the audit log is itself logged; so is every Master Settings change.`,
+    text: `The Audit Log (tab "Audit Log"; super admin, or anyone given access) records who did what and when: sign-ins (and failed ones), sign-outs and session length, every screen opened, discharge dates viewed, filters used, IDs copied, PDFs opened, each WhatsApp click — and whether the popup was sent (to which number, edited or not) or cancelled — retries, exports, settings and user changes, and every ASK Melma question with its answer. Each session shows active time, idle time (no mouse or keyboard for 5+ minutes) and time away from the tab.
+Views: Timeline (click a row for details, a person to see only them, "Show this session"), People, Departments, Sessions (online now, signed out or closed without signing out) and ASK Melma chats (full conversations). Filter by dates, person, department, type and text; "Show tab switches & idle" adds those events. Download as Excel or CSV. How long records are kept, and whether tab switches and idle time are recorded, is set in Master Settings → Audit log (default a year). Opening or downloading the audit log is itself logged; so is every Master Settings change.`,
   },
   {
     id: 'my-profile',
@@ -257,41 +257,41 @@ Views: Timeline (click a row for details, a person to see only them, "Show this 
   },
   {
     id: 'op-lookup',
-    title: 'Lab reports for OP patients / UHIDs not in the discharge list (Ask AI)',
+    title: 'Lab reports for OP patients / UHIDs not in the discharge list (ASK Melma)',
     keywords: 'op out patient outpatient uhid not found lab report emr fetch find search any patient whatsapp send number pdf download',
-    text: `The portal is built around discharged IP patients; OP patients never appear in Discharge Reports, Lab Finder or the Monitor's patient lists. In Ask AI only, you can get any patient's lab report straight from the EMR lab: ask e.g. "find UHID 6159338" — if it isn't a discharged patient, Ask AI searches the EMR lab (the last few weeks by default — Master Settings → Ask AI; say "last 6 months" or dates for more) and makes the lab report PDF. Then Open, Download, or WhatsApp: give the number (it warns if it's e.g. only 9 digits), press Send, and the card shows whether it was sent, delivered but not read, read, or that the number isn't on WhatsApp ("Check with WATI" asks for the latest). It's sent with the template chosen in WATI Settings (Template for Ask AI lab reports). Needs Lab Search access; sending needs Ask AI "Ask + send".`,
+    text: `The portal is built around discharged IP patients; OP patients never appear in Discharge Reports, Lab Finder or the Monitor's patient lists. In ASK Melma only, you can get any patient's lab report straight from the EMR lab: ask e.g. "find UHID 6159338" — if it isn't a discharged patient, ASK Melma searches the EMR lab (the last few weeks by default — Master Settings → ASK Melma; say "last 6 months" or dates for more) and makes the lab report PDF. Then Open, Download, or WhatsApp: give the number (it warns if it's e.g. only 9 digits), press Send, and the card shows whether it was sent, delivered but not read, read, or that the number isn't on WhatsApp ("Check with WATI" asks for the latest). It's sent with the template chosen in WATI Settings (Template for ASK Melma lab reports). Needs Lab Search access; sending needs ASK Melma "Ask + send".`,
   },
   {
     id: 'test-message',
     title: 'Sending a test WhatsApp message',
     keywords: 'test message send test whatsapp check working try number text',
-    text: `To check WhatsApp is working, ask Ask AI: "send a test message" (it asks for the text, then the number) or all at once: send "TEST MESSAGE" to +91 99624 60782. It shows a card with the message and number — press Send (or type yes). It goes through the approved report template: your text appears in the message with a small "WhatsApp Test Message" PDF, because WhatsApp only allows free text within 24 hours of the person messaging the hospital. Each test uses one WATI API call and is listed in the WhatsApp Monitor as "Test message".`,
+    text: `To check WhatsApp is working, ask ASK Melma: "send a test message" (it asks for the text, then the number) or all at once: send "TEST MESSAGE" to +91 99624 60782. It shows a card with the message and number — press Send (or type yes). It goes through the approved report template: your text appears in the message with a small "WhatsApp Test Message" PDF, because WhatsApp only allows free text within 24 hours of the person messaging the hospital. Each test uses one WATI API call and is listed in the WhatsApp Monitor as "Test message".`,
   },
   {
     id: 'ai-reports',
-    title: 'Reports from Ask AI',
+    title: 'Reports from ASK Melma',
     keywords: 'report reports generate make create table download excel pdf csv json patient wise message wise time between hours am pm discharge list count department doctor',
-    text: `Ask AI builds reports on request, with any dates and times, shown as a table with downloads:
+    text: `ASK Melma builds reports on request, with any dates and times, shown as a table with downloads:
 - WhatsApp report (needs WhatsApp Monitor access): e.g. "today 10 am to 2 pm WhatsApp report patient and message wise", "failed messages yesterday", "WhatsApp sent between 6 pm and 9 pm". Patient-wise and Message-wise tabs; download Excel, PDF, CSV or JSON; "Open in WhatsApp Monitor" opens the Monitor with the same filters. By default it counts patients by discharge date / time; say "sent" to count by send time.
 - Discharge report (needs Discharge Reports access): e.g. "patients discharged today 10 am to 2 pm", "ENT discharges this week with No Summary", "Dr. Samson's patients yesterday not sent on WhatsApp". Totals, departments, each patient's lab report / summary / WhatsApp status; download Excel, PDF or CSV.
 Times are India time; "8 pm to 8 am" means overnight from the evening before.`,
   },
   {
     id: 'ai-patient-answers',
-    title: 'Ask AI: patient details, journey, compare, files',
+    title: 'ASK Melma: patient details, journey, compare, files',
     keywords: 'find search patient by phone mobile number who has belongs details whatsapp number mobile age address discharge time format journey flowchart timeline compare comparison two patients two reports change pdf csv excel group results combine file number #1 #2',
-    text: `Ask AI answers with the patient's own data. Find a patient by anything — "find the patient with phone 98765 43210", "who is from Tindivanam", "arun kumar", a UHID, IP number or lab Req No; it searches every discharge date, best match first, and says what matched:
+    text: `ASK Melma answers with the patient's own data. Find a patient by anything — "find the patient with phone 98765 43210", "who is from Tindivanam", "arun kumar", a UHID, IP number or lab Req No; it searches every discharge date, best match first, and says what matched:
 - Details: "WhatsApp number and discharge time of IP07028684 in 12-hour format", "age and address of UHID 6176487" — mobile, age, gender, address, city, relation, email, diagnosis, admission / discharge date and time, length of stay, doctor, ward, bed, reports, WhatsApp status, out-of-range lab values (from the EMR discharge list).
 - Journey: "patient journey of IP…" — a flowchart from admission, lab test days and discharge to reports made, WhatsApp sent / delivered / read and staff actions.
 - Compare: "compare IP… and IP…" (two patients side by side) or "compare the lab reports of IP… first vs last day" — every test with both values and the change.
 - Files: every table or card in a chat is numbered #1, #2 …; ask "put #1 and #2 in one PDF and #3 in a CSV", "everything in one PDF", "first two in Excel" (add "with answers" to include the questions and replies).
-Patient details are sent to the AI service to answer (Master Settings → Ask AI → "Let the AI service read patient details"; ABHA ID and religion never are).`,
+Patient details are sent to the AI service to answer (Master Settings → ASK Melma → "Let the AI service read patient details"; ABHA ID and religion never are).`,
   },
   {
     id: 'exports',
     title: 'Downloads and exports',
     keywords: 'download export excel xlsx pdf word docx csv json file format',
-    text: `Lab Finder and Ask AI results download as PDF, Excel (.xlsx), Word (.docx) or CSV; a single patient's PDFs open from the Lab Report / Summary buttons. The WhatsApp Monitor exports messages or patients as Excel, PDF, CSV or JSON for the selected dates and filters. If the download buttons are missing, downloads are switched off for everyone in Master Settings (or read-only mode is on).`,
+    text: `Lab Finder and ASK Melma results download as PDF, Excel (.xlsx), Word (.docx) or CSV; a single patient's PDFs open from the Lab Report / Summary buttons. The WhatsApp Monitor exports messages or patients as Excel, PDF, CSV or JSON for the selected dates and filters. If the download buttons are missing, downloads are switched off for everyone in Master Settings (or read-only mode is on).`,
   },
   {
     id: 'master-settings',
@@ -299,13 +299,13 @@ Patient details are sent to the AI service to answer (Master Settings → Ask AI
     keywords: 'master settings setting configure configuration control options switch toggle global everyone hide whatsapp button icon disable feature retry hours days interval timing announcement banner notice maintenance read only lock idle sign out session password length audit retention refresh',
     text: `Settings tab (gear icon, /settings) — super admin only. Every switch and timing of the portal in one place; changes apply to everyone as soon as you save, and open screens update within a minute.
 - At a glance: WhatsApp mode, retries, the discharge check and the portal state; click one to jump to its section.
-- Features for everyone: switch off for all staff at once, above their own access — WhatsApp button on patient cards, Ask AI, Ask AI sending, Ask AI EMR lookup (OP), Lab Search, Lab Finder, downloads & exports. Each shows how many staff have it. The super admin always keeps everything.
+- Features for everyone: switch off for all staff at once, above their own access — WhatsApp button on patient cards, ASK Melma, ASK Melma sending, ASK Melma EMR lookup (OP), Lab Search, Lab Finder, downloads & exports. Each shows how many staff have it. The super admin always keeps everything.
 - WhatsApp sending: send automatically in Live mode (off = Live mode only for the WhatsApp button), how many days the PDF link works. Live / Test mode, test number and templates stay on WATI Settings.
 - Automatic retries: on/off, also retry "Not on WhatsApp", retry every N hours, for N days, quick first retry, daily cap — with a timeline showing every try (e.g. every 6 hours for 3 days = 12 tries, 4 a day).
 - WATI API usage: status checks for ticks on/off and per day, with today's usage meters.
 - Discharge automation: check the EMR automatically (pause), how often (5–60 min), and how often Discharge Reports refreshes.
 - Sign-in & security: session length, sign out after no activity (shared computers), wrong-password lockout and minutes, shortest password.
-- Ask AI: let the AI read patient details, how far back the EMR lookup searches.
+- ASK Melma: let the AI read patient details, how far back the EMR lookup searches.
 - Audit log: keep records for N days, record tab switches and idle time.
 - Announcement & maintenance: a message at the top of every screen (blue / amber / red, preview shown) and read-only mode (staff can view only; no sending, retries, downloads or changes; automatic sending pauses).
 How to use: change values (they're marked "Unsaved"), then Review & save — the review lists each change from → to with what it will do. Discard drops them; "Reset to default" per setting or per section; search finds a setting; "Changed from default" shows only what's been changed. Change history lists who changed what and when (also in the Audit Log).`,
