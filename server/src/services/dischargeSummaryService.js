@@ -7,20 +7,18 @@
  * after load, so a plain HTTP GET (like emrService.js uses for lab result pages)
  * only returns an empty shell — confirmed directly against the EMR: the raw HTML
  * response contains no patient data at all. Reproducing what the browser does
- * requires an actual browser executing that JS with our session attached, which
- * is why this uses Puppeteer (driving the same Chromium already installed for PDF
- * rendering) instead of the axios+cookiejar client the rest of emrService.js uses.
+ * requires an actual browser executing that JS, which is why this uses Puppeteer
+ * (driving the same Chromium already installed for PDF rendering) instead of a
+ * plain HTTP GET. Both GetPatdetail and pSummary.aspx work without EMR login
+ * (verified live — no session cookie is required).
  */
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import crypto from 'crypto';
 import axios from 'axios';
-import { wrapper } from 'axios-cookiejar-support';
-import { CookieJar } from 'tough-cookie';
 import puppeteer from 'puppeteer-core';
 import { config } from '../config.js';
-import { doLogin } from './emrService.js';
 import { reportSummaryObjectKey, uploadPdfFile } from './storageService.js';
 import { reviewDischargeSummary } from './geminiService.js';
 import { BRAND_CSS, formatGeneratedDate, letterheadHtml } from './pdfBranding.js';
@@ -594,13 +592,7 @@ export function preparePrintableHtml(html, baseUrl) {
  * @returns {Promise<{ok: true, objectKey: string, dataMissing: boolean} | {ok: false, error: string}>}
  */
 export async function generateDischargeSummaryPdf({ ipNo, date, hospital, keepExistingOnNoData = false }) {
-  const jar = new CookieJar();
-  const client = wrapper(axios.create({ jar, withCredentials: true, timeout: SUMMARY_TIMEOUT_MS }));
-
-  const login = await doLogin(client);
-  if (!login.ok) {
-    return { ok: false, error: 'EMR login failed while fetching discharge summary' };
-  }
+  const client = axios.create({ timeout: SUMMARY_TIMEOUT_MS });
 
   let ipid;
   try {
@@ -611,12 +603,6 @@ export async function generateDischargeSummaryPdf({ ipNo, date, hospital, keepEx
   if (!ipid) {
     return { ok: false, error: `No ward record found for ${ipNo}` };
   }
-
-  // The summary page authenticates via cookie, same as any other page on this
-  // site — transplanting the axios client's session cookie into Puppeteer lets a
-  // real browser load the page as our already-logged-in service account.
-  const cookies = await jar.getCookies(config.emr.baseUrl);
-  const cookieDomain = new URL(config.emr.baseUrl).hostname;
 
   let browser;
   try {
@@ -633,9 +619,6 @@ export async function generateDischargeSummaryPdf({ ipNo, date, hospital, keepEx
     });
 
     const page = await browser.newPage();
-    await page.setCookie(
-      ...cookies.map((c) => ({ name: c.key, value: c.value, domain: cookieDomain, path: c.path || '/' })),
-    );
 
     const url = `${config.emr.baseUrl}/ward/pSummary.aspx?Action=Print&preview=yes&opt=0&Sign=0&ipid=${ipid}&Companyid=undefined`;
     await page.goto(url, { waitUntil: 'networkidle0', timeout: SUMMARY_TIMEOUT_MS });
@@ -1148,9 +1131,6 @@ export async function generateDischargeSummaryPdf({ ipNo, date, hospital, keepEx
     const pdfPage = await browser.newPage();
     const tmpPdfPath = path.join(os.tmpdir(), `discharge-summary-${crypto.randomUUID()}.pdf`);
     try {
-      await pdfPage.setCookie(
-        ...cookies.map((c) => ({ name: c.key, value: c.value, domain: cookieDomain, path: c.path || '/' })),
-      );
       await pdfPage.setContent(printableHtml, { waitUntil: 'load', timeout: SUMMARY_TIMEOUT_MS });
       await pdfPage.evaluate(async () => {
         const imgs = Array.from(document.querySelectorAll('img'));
