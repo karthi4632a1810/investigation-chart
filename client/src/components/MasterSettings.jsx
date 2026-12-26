@@ -84,7 +84,7 @@ function warningFor(def, from, to, live) {
     case 'auth.idleSignOutMinutes':
       return to > 0 ? `Anyone with no mouse or keyboard activity for ${to} min is signed out.` : null;
     case 'ai.sharePatientData':
-      return to ? null : 'Ask AI then answers with counts only — it can’t tell a number, age or address.';
+      return to ? null : 'ASK Melma then answers with counts only — it can’t tell a number, age or address.';
     case 'auth.minPasswordLength':
       return to > from ? 'Existing passwords keep working; it applies when a password is set or changed.' : null;
     default:

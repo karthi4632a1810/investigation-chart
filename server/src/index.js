@@ -784,7 +784,7 @@ app.get('/api/detail/:orderid', async (req, res) => {
     try {
       const file = await chatExportStream(req.params.day, req.params.id, req.params.ext);
       if (!file) return res.status(404).json({ ok: false, error: 'That file is no longer available — ask again' });
-      const name = String(req.query.name || `ask-ai-results.${req.params.ext}`).replace(/[^\w.-]+/g, '-');
+      const name = String(req.query.name || `ask-melma-results.${req.params.ext}`).replace(/[^\w.-]+/g, '-');
       res.setHeader('Content-Type', CHAT_EXPORT_TYPES[req.params.ext]);
       res.setHeader('Content-Length', file.size);
       res.setHeader('Content-Disposition', `${req.query.download ? 'attachment' : 'inline'}; filename="${name}"`);

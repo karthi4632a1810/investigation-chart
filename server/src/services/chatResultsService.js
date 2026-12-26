@@ -168,7 +168,7 @@ ${BRAND_CSS}
   .empty { text-align: center; color: #94a3b8; }
   .foot { margin-top: 8px; font-size: 8px; color: #94a3b8; }
 </style></head><body>
-${letterheadHtml(config.hospital || {}, { title: title || 'Ask AI report', subtitle: 'Results from Ask AI', meta: `Generated ${formatGeneratedDate()}` })}
+${letterheadHtml(config.hospital || {}, { title: title || 'ASK Melma report', subtitle: 'Results from ASK Melma', meta: `Generated ${formatGeneratedDate()}` })}
 ${body}
 <div class="foot">System-generated from the OP Lab Reports Portal. Check against the original reports before clinical use.</div>
 </body></html>`;
@@ -243,7 +243,7 @@ export async function buildChatExport({ chatId, numbers, format = 'pdf', title, 
     replies = new Map(turns.map((t) => [t.question, t.reply]));
   }
   const sections = wanted.map((r) => ({ n: r.n, question: r.question, reply: withAnswers ? replies.get(r.question) : '', tables: resultTables(r.block) }));
-  const name = title || (wanted.length === 1 ? wanted[0].title : `Ask AI results ${wanted.map((r) => `#${r.n}`).join(' ')}`);
+  const name = title || (wanted.length === 1 ? wanted[0].title : `ASK Melma results ${wanted.map((r) => `#${r.n}`).join(' ')}`);
   const buffer = format === 'pdf' ? await toPdf(name, sections) : format === 'xlsx' ? await toXlsx(sections) : toCsv(sections);
 
   const id = crypto.randomBytes(6).toString('hex');

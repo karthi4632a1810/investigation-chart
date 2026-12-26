@@ -25,7 +25,7 @@ const ai = (level) => (user) => {
   const p = perms(user);
   if (!p || (level === 'ask' ? p.ai !== 'none' : p.ai === 'act')) return true;
   if (p.readOnlyMode && level === 'act') return 'the portal is in read-only mode for maintenance';
-  return level === 'ask' ? 'Ask AI is turned off for you' : 'Ask AI can only answer questions for you, not send';
+  return level === 'ask' ? 'ASK Melma is turned off for you' : 'ASK Melma can only answer questions for you, not send';
 };
 const whatsappButton = (user) => {
   const p = perms(user);

@@ -26,7 +26,7 @@ export const SECTIONS = [
   { id: 'wati', title: 'WATI API usage', icon: 'gauge', intro: 'Every WATI API call, sends included, uses the account’s monthly quota (shared with the EMR’s own messages).' },
   { id: 'opReports', title: 'OP Lab Automation', icon: 'clock', intro: 'The check that monitors EMR OP lab orders, waits for all results to be approved, and generates OP lab reports.' },
   { id: 'security', title: 'Sign-in & security', icon: 'lock', intro: 'Sessions, wrong-password lockout and passwords for staff accounts.' },
-  { id: 'ai', title: 'Ask AI', icon: 'sparkles', intro: 'What the assistant may do and see.' },
+  { id: 'ai', title: 'ASK Melma', icon: 'sparkles', intro: 'What ASK Melma may do and see.' },
   { id: 'audit', title: 'Audit log', icon: 'shield', intro: 'What is recorded and for how long.' },
   { id: 'notice', title: 'Announcement & maintenance', icon: 'megaphone', intro: 'A message at the top of every screen, and a read-only mode for maintenance.' },
 ];
@@ -39,9 +39,9 @@ export const SECTIONS = [
 export const SETTINGS = [
   // Features (global switches)
   { key: 'features.whatsappButton', section: 'features', type: 'bool', default: true, public: true, label: 'WhatsApp button on patient cards', help: 'Off hides the round WhatsApp button for all staff, even those whose account allows sending. Automatic sending is separate (below).' },
-  { key: 'features.askAi', section: 'features', type: 'bool', default: true, public: true, label: 'Ask AI', help: 'Off removes the Ask AI button for all staff.' },
-  { key: 'features.aiSend', section: 'features', type: 'bool', default: true, public: true, label: 'Ask AI can send on WhatsApp', help: 'Off: Ask AI still answers, but can’t share reports, send lab lookups or test messages.' },
-  { key: 'features.opLookup', section: 'features', type: 'bool', default: true, public: true, label: 'Ask AI: live EMR lab lookup by UHID', help: 'Lets Ask AI fetch an OP lab report straight from the EMR for any UHID and date range.' },
+  { key: 'features.askAi', section: 'features', type: 'bool', default: true, public: true, label: 'ASK Melma', help: 'Off removes the ASK Melma button for all staff.' },
+  { key: 'features.aiSend', section: 'features', type: 'bool', default: true, public: true, label: 'ASK Melma can send on WhatsApp', help: 'Off: ASK Melma still answers, but can’t share reports, send lab lookups or test messages.' },
+  { key: 'features.opLookup', section: 'features', type: 'bool', default: true, public: true, label: 'ASK Melma: live EMR lab lookup by UHID', help: 'Lets ASK Melma fetch an OP lab report straight from the EMR for any UHID and date range.' },
   { key: 'features.labSearch', section: 'features', type: 'bool', default: true, public: true, label: 'Lab Search screen', help: 'Off hides Lab Search for all staff.' },
   { key: 'features.labFinder', section: 'features', type: 'bool', default: true, public: true, label: 'Lab Finder screen', help: 'Off hides Lab Finder for all staff.' },
   { key: 'features.exports', section: 'features', type: 'bool', default: true, public: true, label: 'Downloads & exports', help: 'Off blocks Excel / PDF / Word / CSV / JSON downloads of lists and reports for all staff (opening a patient’s own PDF still works).' },
@@ -76,12 +76,12 @@ export const SETTINGS = [
   { key: 'auth.minPasswordLength', section: 'security', type: 'number', min: 6, max: 32, step: 1, unit: 'characters', default: 8, label: 'Shortest password allowed', help: 'For new and changed passwords.' },
 
   // Ask AI
-  { key: 'ai.sharePatientData', section: 'ai', type: 'bool', default: true, envBool: 'AI_SHARE_PATIENT_DATA', label: 'Let the AI service read patient details to answer', help: 'Needed for answers like “her WhatsApp number” or “compare these two”. Off: Ask AI shows the same cards and files but only gets counts (names, numbers and values stay in the portal). ABHA ID and religion are never sent.' },
+  { key: 'ai.sharePatientData', section: 'ai', type: 'bool', default: true, envBool: 'AI_SHARE_PATIENT_DATA', label: 'Let the AI service read patient details to answer', help: 'Needed for answers like “her WhatsApp number” or “compare these two”. Off: ASK Melma shows the same cards and files but only gets counts (names, numbers and values stay in the portal). ABHA ID and religion are never sent.' },
   { key: 'ai.lookupDays', section: 'ai', type: 'number', min: 7, max: 365, step: 1, unit: 'days', default: 30, label: 'EMR lab lookup searches back', help: 'When the user gives no dates.' },
 
   // Audit
   { key: 'audit.retentionDays', section: 'audit', type: 'number', min: 30, max: 1825, step: 30, unit: 'days', default: 365, env: 'AUDIT_RETENTION_DAYS', label: 'Keep audit records for', help: 'Older records are removed automatically.' },
-  { key: 'audit.trackPresence', section: 'audit', type: 'bool', default: true, public: true, label: 'Record tab switches and idle time', help: 'Active / idle / away-from-tab time per session. Clicks, PDFs, WhatsApp, Ask AI and settings are always recorded.' },
+  { key: 'audit.trackPresence', section: 'audit', type: 'bool', default: true, public: true, label: 'Record tab switches and idle time', help: 'Active / idle / away-from-tab time per session. Clicks, PDFs, WhatsApp, ASK Melma and settings are always recorded.' },
 
   // Notice & maintenance
   { key: 'notice.text', section: 'notice', type: 'text', max: 240, default: '', public: true, label: 'Announcement for everyone', help: 'Shown at the top of every screen, e.g. “EMR maintenance tonight 10–11 pm — reports may be delayed.” Empty = none.' },

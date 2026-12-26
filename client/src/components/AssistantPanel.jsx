@@ -959,22 +959,22 @@ export default function AssistantPanel({ onNavigate, view, access }) {
             setOpen(true);
             track('ai_open', { screen: view });
           }}
-          aria-label="Ask AI"
+          aria-label="ASK Melma"
         >
           <SparklesIcon size={18} />
-          <span>Ask AI</span>
+          <span>ASK Melma</span>
         </button>
       )}
 
       {open && (
         <BarAccess.Provider value={barAccess}>
-        <section className="ai-panel no-print" role="dialog" aria-label="Ask AI assistant">
+        <section className="ai-panel no-print" role="dialog" aria-label="ASK Melma assistant">
           <header className="ai-head">
             <div className="ai-head-icon">
               <SparklesIcon size={17} />
             </div>
             <div className="ai-head-text">
-              <div className="ai-head-title">Ask AI</div>
+              <div className="ai-head-title">ASK Melma</div>
               <div className="ai-head-sub">Reports, lab results, WhatsApp status and how-tos</div>
             </div>
             {messages.length > 0 && (

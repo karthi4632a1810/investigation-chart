@@ -376,7 +376,7 @@ export default function WatiSettings({ readOnly = false, appSettings = {}, isSup
                 <h3>
                   <label htmlFor="wati-lab-template">OP lab report WATI template</label>
                 </h3>
-                <p>Used for automatic sends, manual OP report sends, retries, and Ask AI lab lookups.</p>
+                <p>Used for automatic sends, manual OP report sends, retries, and ASK Melma lab lookups.</p>
               </div>
               <SavedTick show={savedField === 'template'} />
             </div>
